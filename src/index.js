@@ -415,12 +415,9 @@ async function handleButton(interaction) {
     }
 
     case "ada_stop": {
-      if (queue.voiceStarterId && queue.voiceStarterId !== userId && !isAdmin) {
-        return replyError(interaction, `⚠️ Hanya pengundang bot (<@${queue.voiceStarterId}>) yang dapat menghentikan bot.`);
-      }
       stopProgressUpdater(guildId);
       music.stop(guildId);
-      return interaction.reply({ content: "⏹️ Musik dihentikan.", ephemeral: true });
+      return interaction.reply({ content: "⏹️ Musik dihentikan dan antrean dikosongkan.", ephemeral: true });
     }
 
     case "ada_like": {
@@ -745,12 +742,9 @@ async function handleCommand(interaction) {
       return interaction.reply("⏭️ Lagu dilewati.");
     }
     case "stop": {
-      if (queue.voiceStarterId && queue.voiceStarterId !== userId && !isAdmin) {
-        return replyError(interaction, `⚠️ Hanya pengundang bot (<@${queue.voiceStarterId}>) yang dapat menghentikan bot.`);
-      }
       stopProgressUpdater(guildId);
       music.stop(guildId);
-      return interaction.reply("⏹️ Musik dihentikan.");
+      return interaction.reply("⏹️ Musik dihentikan dan antrean dikosongkan.");
     }
     case "queue": {
       const current = queue.current ? `Sedang diputar: **${queue.current.title}**` : "Tidak ada lagu yang sedang diputar.";
@@ -906,18 +900,15 @@ client.on(Events.MessageCreate, async (message) => {
     return waitMsg.edit({ content: null, embeds: [embed], components: [closeRow] });
   }
 
-  // mstop
+  // mstop — hentikan musik dan kosongkan antrean (boleh dilakukan siapa saja di voice)
   if (lower === "mstop") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!canControlInVoice(message.member, queue)) {
       return message.reply("Masuk ke voice channel bot terlebih dahulu.");
     }
-    if (queue.voiceStarterId && queue.voiceStarterId !== userId && !isAdmin) {
-      return message.reply(`⚠️ Hanya pengundang bot (<@${queue.voiceStarterId}>) yang dapat menghentikan bot.`);
-    }
     stopProgressUpdater(message.guild.id);
     music.stop(message.guild.id);
-    return message.reply("⏹️ Musik dihentikan.");
+    return message.reply("⏹️ Musik dihentikan dan antrean dikosongkan.");
   }
 
   // mskip

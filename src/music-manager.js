@@ -69,6 +69,7 @@ function createMusicManager({ allowedHosts, logger }) {
       process: null,
       generation: 0,
       skipCurrent: false,
+      stopRequested: false,
       autoplay: Boolean(defaults.autoplay),
       loopMode: defaults.loopMode || "off",
       volume: defaults.volume ?? 50,
@@ -77,6 +78,13 @@ function createMusicManager({ allowedHosts, logger }) {
     queues.set(guildId, queue);
 
     player.on(AudioPlayerStatus.Idle, async () => {
+      // Stop baru saja dipanggil: jangan tambahkan lagu apa pun (autoplay/loop) ke antrean
+      if (queue.stopRequested) {
+        queue.stopRequested = false;
+        queue.skipCurrent = false;
+        return;
+      }
+
       const previous = queue.current;
       stopProcess(queue);
       queue.current = null;
@@ -95,7 +103,7 @@ function createMusicManager({ allowedHosts, logger }) {
           queue.tracks.unshift(previous);
         } else if (!skipped && queue.loopMode === "queue") {
           queue.tracks.push(previous);
-        } else if (queue.autoplay && queue.tracks.length === 0) {
+        } else if (!skipped && queue.autoplay && queue.tracks.length === 0) {
           // Gunakan preloadedAutoplay instan tanpa delay 0 detik!
           if (queue.preloadedAutoplay) {
             queue.tracks.push(queue.preloadedAutoplay);
@@ -139,6 +147,9 @@ function createMusicManager({ allowedHosts, logger }) {
 
   async function playNext(guildId, queue) {
     if (queue.current || queue.tracks.length === 0) return;
+
+    // Ada lagu baru yang diputar -> hapus penanda stop dari sesi sebelumnya
+    queue.stopRequested = false;
 
     const track = queue.tracks.shift();
     queue.current = track;
@@ -286,10 +297,11 @@ function createMusicManager({ allowedHosts, logger }) {
   function stop(guildId) {
     const queue = queues.get(guildId);
     if (!queue) return null;
-    queue.tracks = [];
+    queue.tracks.length = 0;
     queue.lastTrack = null;
     queue.preloadedAutoplay = null;
     queue.skipCurrent = true;
+    queue.stopRequested = true;
     queue.generation += 1;
     stopProcess(queue);
     queue.player.stop(true);
