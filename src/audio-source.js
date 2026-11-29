@@ -139,8 +139,9 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
       let urlToFetch = base;
       const allItems = [];
       let pageToken = "";
-      // Ambil sampai maxTracks atau semua halaman (batas 5 halaman * 50 = 250, cukup)
-      for (let page = 0; page < 5 && allItems.length < maxTracks; page++) {
+      // Ambil semua halaman (maks 500) supaya total lagu akurat, terutama untuk playlist Mix
+      // yang nilai contentDetails.itemCount-nya sering salah.
+      for (let page = 0; page < 5; page++) {
         const u = urlToFetch + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
         const res = await fetch(u, { signal: AbortSignal.timeout(10000) });
         if (!res.ok) {
@@ -159,7 +160,8 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
       if (allItems.length === 0) return null;
 
       const limited = allItems.slice(0, maxTracks);
-      const total = playlistTotal || limited.length;
+      // Total = jumlah item asli dari pagination (lebih akurat daripada itemCount untuk Mix)
+      const total = allItems.length || playlistTotal || limited.length;
       return limited.map((item, index) => {
         const videoId = item.contentDetails?.videoId;
         const title = item.snippet?.title || "YouTube Video";
