@@ -48,6 +48,12 @@ function readConfig(env = process.env) {
   const dashboardHost = env.DASHBOARD_HOST || "127.0.0.1";
   const dashboardToken = env.DASHBOARD_TOKEN || "";
 
+  // 0.0.0.0 dan host selain loopback dianggap binding non-loopback;
+  // aplikasi menolak start jika DASHBOARD_TOKEN belum disetel.
+  if (!["127.0.0.1", "localhost", "::1"].includes(dashboardHost) && !dashboardToken) {
+    throw new Error("DASHBOARD_TOKEN harus disetel saat DASHBOARD_HOST bukan alamat loopback.");
+  }
+
   return {
     token,
     clientId,

@@ -1,4 +1,4 @@
-# Ada Wong — Discord Music Bot
+# Millea — Discord Music Bot
 
 Bot musik Discord berbasis Node.js dengan antrean terpisah per server, kontrol slash command dan tombol, dashboard status lokal, pengaturan volume, loop, autoplay, serta mode 24/7 yang mencoba menyambung kembali setelah proses restart.
 

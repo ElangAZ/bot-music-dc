@@ -1,7 +1,7 @@
 services:
-  ada-wong:
+  millea:
     build: .
-    container_name: ada-wong
+    container_name: millea
     restart: unless-stopped
     env_file:
       - .env
@@ -11,7 +11,8 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
-      - ada-wong-data:/app/data
+      - millea-data:/app/data
 
 volumes:
-  ada-wong-data:
+  millea-data:
+

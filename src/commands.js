@@ -75,7 +75,7 @@ const commands = [
       .setRequired(true)),
   new SlashCommandBuilder()
     .setName("help")
-    .setDescription("Menampilkan daftar perintah dan panduan bot Ada Wong")
+    .setDescription("Menampilkan daftar perintah dan panduan bot Millea")
 ];
 
 module.exports = { commands };

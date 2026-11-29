@@ -2,3 +2,7 @@ node_modules/
 .env
 data/
 npm-debug.log*
+
+# runtime logs
+bot-run.log
+bot-err.log

@@ -159,7 +159,7 @@ function createMusicCard(statusTitle, track, queue, guild) {
     })
     .setDescription(descriptionLines.join("\n"))
     .setFooter({
-      text: `Ada Wong Music • Hari ini pukul ${getIndonesianTime()} WIB`
+      text: `Millea Music • Hari ini pukul ${getIndonesianTime()} WIB`
     });
 
   if (track.thumbnail) {
@@ -176,24 +176,24 @@ function createHelpEmbed() {
   return new EmbedBuilder()
     .setColor(0x5865F2)
     .setAuthor({
-      name: "Panduan & Perintah Ada Wong Music Bot",
+      name: "Panduan & Perintah Millea Music Bot",
       iconURL: client.user.displayAvatarURL()
     })
-    .setDescription("Bot musik Ada Wong dengan UI modern, pemutar akurat, progress bar waktu berjalan, lirik publik, dan pencarian lagu!")
+    .setDescription("Bot musik Millea dengan UI modern, pemutar akurat, progress bar waktu berjalan, lirik publik, dan pencarian lagu!")
     .addFields(
       {
         name: "⚡ Prefix Commands (Ketik langsung di chat):",
         value: [
-          "• `awp <judul/link>` — Putar lagu langsung *(contoh: `awp NewJeans Super Shy`)*",
-          "• `aws` / `awsearch <judul>` — Cari lagu dan pilih dari dropdown menu",
-          "• `awremove <nomor>` / `awdel <nomor>` — Hapus lagu tertentu dari antrean",
-          "• `awl` / `awlyrics [judul]` — Tampilkan lirik lagu (dengan tombol tutup)",
-          "• `awpause` & `awresume` — Jeda atau lanjutkan lagu (khusus pengundang pertama)",
-          "• `awskip` / `awn` — Lewati lagu (hanya peminta lagu)",
-          "• `awstop` — Hentikan musik & keluar",
-          "• `awnp` — Tampilkan kartu musik lagu saat ini",
-          "• `awqueue` / `awq` — Tampilkan antrean lagu",
-          "• `awhelp` / `awh` — Menampilkan bantuan ini"
+          "• `mp <judul/link>` — Putar lagu langsung *(contoh: `mp NewJeans Super Shy`)*",
+          "• `m` / `msearch <judul>` — Cari lagu dan pilih dari dropdown menu",
+          "• `mremove <nomor>` / `mdel <nomor>` — Hapus lagu tertentu dari antrean",
+          "• `ml` / `mlyrics [judul]` — Tampilkan lirik lagu (dengan tombol tutup)",
+          "• `mpause` & `mresume` — Jeda atau lanjutkan lagu (khusus pengundang pertama)",
+          "• `mskip` / `mn` — Lewati lagu (hanya peminta lagu)",
+          "• `mstop` — Hentikan musik & keluar",
+          "• `mnp` — Tampilkan kartu musik lagu saat ini",
+          "• `mqueue` / `mq` — Tampilkan antrean lagu",
+          "• `mhelp` / `mh` — Menampilkan bantuan ini"
         ].join("\n")
       },
       {
@@ -214,7 +214,7 @@ function createHelpEmbed() {
       }
     )
     .setFooter({
-      text: `Ada Wong Music Bot • ${getIndonesianTime()} WIB`
+      text: `Millea Music Bot • ${getIndonesianTime()} WIB`
     });
 }
 
@@ -484,7 +484,7 @@ async function handleSelectMenu(interaction) {
     // jika sudah terhapus
   }
 
-  // Hapus pesan pemicu (chat pengguna seperti 'aws judul')
+  // Hapus pesan pemicu (chat pengguna seperti 'm judul')
   if (track.userTriggerMessage) {
     try {
       if (track.userTriggerMessage.deletable) {
@@ -539,7 +539,7 @@ async function executePlay(query, member, guild, channel, textChannel, sendReply
       queue.connection.destroy();
       queue.connection = null;
     } else {
-      return sendReply("Ada Wong sudah terhubung ke voice channel lain di server ini.");
+      return sendReply("Millea sudah terhubung ke voice channel lain di server ini.");
     }
   }
 
@@ -586,7 +586,7 @@ async function executePlay(query, member, guild, channel, textChannel, sendReply
         .setAuthor({ name: "Playlist Added", iconURL: client.user.displayAvatarURL() })
         .setTitle(`Menambahkan ${count} lagu ke antrean`)
         .setDescription(`🎵 Diminta oleh: <@${requesterId}>\nAntrean saat ini: **${queue.tracks.length} lagu**`)
-        .setFooter({ text: `Volume: ${queue.volume}% — Ada Wong • ${getIndonesianTime()} WIB` });
+        .setFooter({ text: `Volume: ${queue.volume}% — Millea • ${getIndonesianTime()} WIB` });
 
       const replyMsg = await sendReply({ embeds: [embed], components: createControlRows(queue) });
       if (replyMsg?.delete) {
@@ -749,7 +749,7 @@ async function handleCommand(interaction) {
       return interaction.reply({
         embeds: [new EmbedBuilder()
           .setColor(0x5865F2)
-          .setTitle("Antrean Ada Wong")
+          .setTitle("Antrean Millea")
           .setDescription([current, "", ...tracks, more].filter(Boolean).join("\n"))],
         ephemeral: true
       });
@@ -803,7 +803,7 @@ async function handleCommand(interaction) {
   }
 }
 
-// Handler Prefix Command (awp, aws, awsearch, awremove, awl, dll.)
+// Handler Prefix Command (mp, m, msearch, mremove, ml, dll.)
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot || !message.guild) return;
 
@@ -812,11 +812,11 @@ client.on(Events.MessageCreate, async (message) => {
   const userId = message.author.id;
   const isAdmin = message.member?.permissions?.has(PermissionFlagsBits.ManageGuild);
 
-  // awp / awplay
-  if (lower.startsWith("awp ") || lower.startsWith("awplay ") || lower === "awp") {
-    const query = content.replace(/^aw(play|p)\s*/i, "").trim();
+  // mp / mplay
+  if (lower.startsWith("mp ") || lower.startsWith("mplay ") || lower === "mp") {
+    const query = content.replace(/^m(play|p)\s*/i, "").trim();
     if (!query) {
-      return message.reply("Gunakan: `awp <judul lagu atau link>` (contoh: `awp NewJeans Super Shy`)");
+      return message.reply("Gunakan: `mp <judul lagu atau link>` (contoh: `mp NewJeans Super Shy`)");
     }
     return executePlay(
       query,
@@ -828,36 +828,36 @@ client.on(Events.MessageCreate, async (message) => {
     );
   }
 
-  // awsearch / aws (Pencarian lagu)
-  if (lower.startsWith("awsearch ") || lower.startsWith("aws ") || lower === "awsearch" || lower === "aws") {
-    const query = content.replace(/^aw(search|s)\s*/i, "").trim();
+  // msearch / m (Pencarian lagu)
+  if (lower.startsWith("msearch ") || lower.startsWith("m ") || lower === "msearch" || lower === "m") {
+    const query = content.replace(/^m(search|s)\s*/i, "").trim();
     if (!query) {
-      return message.reply("Gunakan: `aws <judul lagu>` (contoh: `aws Keshi beside you`)");
+      return message.reply("Gunakan: `m <judul lagu>` (contoh: `m Keshi beside you`)");
     }
     return executeSearch(query, message.member, (replyContent) => message.reply(replyContent), message);
   }
 
-  // awremove / awdel / awr (Hapus lagu tertentu dari antrean)
-  if (lower.startsWith("awremove ") || lower.startsWith("awdel ") || lower.startsWith("awr ")) {
-    const numStr = content.replace(/^aw(remove|del|r)\s*/i, "").trim();
+  // mremove / mdel / mr (Hapus lagu tertentu dari antrean)
+  if (lower.startsWith("mremove ") || lower.startsWith("mdel ") || lower.startsWith("mr ")) {
+    const numStr = content.replace(/^m(remove|del|r)\s*/i, "").trim();
     const pos = parseInt(numStr, 10);
     if (isNaN(pos) || pos < 1) {
-      return message.reply("Gunakan: `awremove <nomor urut>` (contoh: `awremove 2`). Cek nomor dengan `awqueue`.");
+      return message.reply("Gunakan: `mremove <nomor urut>` (contoh: `mremove 2`). Cek nomor dengan `mqueue`.");
     }
     const removed = music.removeTrack(message.guild.id, pos - 1);
     if (!removed) {
-      return message.reply(`⚠️ Tidak ada lagu pada nomor urut **${pos}**. Cek daftar antrean dengan \`awqueue\`.`);
+      return message.reply(`⚠️ Tidak ada lagu pada nomor urut **${pos}**. Cek daftar antrean dengan \`mqueue\`.`);
     }
     return message.reply(`🗑️ Berhasil menghapus lagu ke-${pos}: **${removed.title}** dari antrean.`);
   }
 
-  // awl / awlyrics (Lirik lagu publik dengan tombol tutup)
-  if (lower.startsWith("awl") || lower.startsWith("awlyrics")) {
-    const query = content.replace(/^aw(lyrics|l)\s*/i, "").trim();
+  // ml / mlyrics (Lirik lagu publik dengan tombol tutup)
+  if (lower.startsWith("ml") || lower.startsWith("mlyrics")) {
+    const query = content.replace(/^m(lyrics|l)\s*/i, "").trim();
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     const targetTitle = query || queue.current?.title;
     if (!targetTitle) {
-      return message.reply("Gunakan: `awl <judul lagu>` atau putar lagu terlebih dahulu.");
+      return message.reply("Gunakan: `ml <judul lagu>` atau putar lagu terlebih dahulu.");
     }
 
     const waitMsg = await message.reply("🔍 Mencari lirik lagu...");
@@ -880,8 +880,8 @@ client.on(Events.MessageCreate, async (message) => {
     return waitMsg.edit({ content: null, embeds: [embed], components: [closeRow] });
   }
 
-  // awstop
-  if (lower === "awstop") {
+  // mstop
+  if (lower === "mstop") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!canControlInVoice(message.member, queue)) {
       return message.reply("Masuk ke voice channel bot terlebih dahulu.");
@@ -894,8 +894,8 @@ client.on(Events.MessageCreate, async (message) => {
     return message.reply("⏹️ Musik dihentikan.");
   }
 
-  // awskip
-  if (lower === "awskip" || lower === "awn") {
+  // mskip
+  if (lower === "mskip" || lower === "mn") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!canControlInVoice(message.member, queue)) {
       return message.reply("Masuk ke voice channel bot terlebih dahulu.");
@@ -910,8 +910,8 @@ client.on(Events.MessageCreate, async (message) => {
     return message.reply("⏭️ Lagu dilewati.");
   }
 
-  // awpause
-  if (lower === "awpause") {
+  // mpause
+  if (lower === "mpause") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!canControlInVoice(message.member, queue)) return message.reply("Masuk ke voice channel bot terlebih dahulu.");
     if (queue.voiceStarterId && queue.voiceStarterId !== userId && !isAdmin) {
@@ -921,8 +921,8 @@ client.on(Events.MessageCreate, async (message) => {
     return message.reply("⏸️ Musik dijeda.");
   }
 
-  // awresume
-  if (lower === "awresume") {
+  // mresume
+  if (lower === "mresume") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!canControlInVoice(message.member, queue)) return message.reply("Masuk ke voice channel bot terlebih dahulu.");
     if (queue.voiceStarterId && queue.voiceStarterId !== userId && !isAdmin) {
@@ -932,8 +932,8 @@ client.on(Events.MessageCreate, async (message) => {
     return message.reply("▶️ Musik dilanjutkan.");
   }
 
-  // awnp (now playing)
-  if (lower === "awnp" || lower === "awnowplaying") {
+  // mnp (now playing)
+  if (lower === "mnp" || lower === "mnowplaying") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!queue.current) return message.reply("Tidak ada lagu yang sedang diputar.");
     return message.reply({
@@ -942,8 +942,8 @@ client.on(Events.MessageCreate, async (message) => {
     });
   }
 
-  // awqueue
-  if (lower === "awqueue" || lower === "awq") {
+  // mqueue
+  if (lower === "mqueue" || lower === "mq") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     const current = queue.current ? `Sedang diputar: **${queue.current.title}**` : "Tidak ada lagu yang sedang diputar.";
     const tracks = queue.tracks.slice(0, 15).map((track, index) => `${index + 1}. ${track.title} (${track.durationFormatted || "00:00"})`);
@@ -951,13 +951,13 @@ client.on(Events.MessageCreate, async (message) => {
     return message.reply({
       embeds: [new EmbedBuilder()
         .setColor(0x5865F2)
-        .setTitle("Antrean Ada Wong")
+        .setTitle("Antrean Millea")
         .setDescription([current, "", ...tracks, more].filter(Boolean).join("\n"))]
     });
   }
 
-  // awhelp / awh
-  if (lower === "awhelp" || lower === "awh") {
+  // mhelp / mh
+  if (lower === "mhelp" || lower === "mh") {
     return message.reply({ embeds: [createHelpEmbed()] });
   }
 });
@@ -983,7 +983,7 @@ client.on(Events.InteractionCreate, (interaction) => {
 });
 
 client.once(Events.ClientReady, async (readyClient) => {
-  logger.info(`${readyClient.user.tag} (Ada Wong) berhasil online.`);
+  logger.info(`${readyClient.user.tag} (Millea) berhasil online.`);
 
   const inviteUrl = `https://discord.com/oauth2/authorize?client_id=${config.clientId}&scope=bot%20applications.commands&permissions=8`;
   logger.info(`🔗 Link invite bot dengan izin lengkap: ${inviteUrl}`);
@@ -1020,7 +1020,7 @@ function requireDashboardToken(request, response, next) {
 
 app.get("/api/status", (_request, response) => {
   response.json({
-    name: "Ada Wong",
+    name: "Millea",
     status: client.isReady() ? "online" : "starting",
     servers: client.guilds.cache.size,
     voiceConnections: [...music.queues.values()].filter((queue) => queue.connection).length,
