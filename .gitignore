@@ -6,3 +6,7 @@ npm-debug.log*
 # runtime logs
 bot-run.log
 bot-err.log
+
+# zip/backup lokal
+*.zip
+*.bak

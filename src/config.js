@@ -62,6 +62,8 @@ function readConfig(env = process.env) {
     port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3000,
     dashboardHost,
     dashboardToken,
+    spotifyClientId: (env.SPOTIFY_CLIENT_ID || "").trim(),
+    spotifyClientSecret: (env.SPOTIFY_CLIENT_SECRET || "").trim(),
     dataDir: path.resolve(env.DATA_DIR || "./data")
   };
 }

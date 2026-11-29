@@ -75,7 +75,15 @@ const commands = [
       .setRequired(true)),
   new SlashCommandBuilder()
     .setName("help")
-    .setDescription("Menampilkan daftar perintah dan panduan bot Millea")
+    .setDescription("Menampilkan daftar perintah dan panduan bot Millea"),
+  new SlashCommandBuilder()
+    .setName("spotify")
+    .setDescription("Putar playlist/album/track Spotify (butuh SPOTIFY_CLIENT_ID & SECRET di .env)")
+    .addStringOption((option) => option
+      .setName("url")
+      .setDescription("Link playlist/album/track Spotify")
+      .setRequired(true)
+      .setMaxLength(500))
 ];
 
 module.exports = { commands };

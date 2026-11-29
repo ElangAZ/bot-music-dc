@@ -193,6 +193,7 @@ function createHelpEmbed() {
           "• `mstop` — Hentikan musik & keluar",
           "• `mnp` — Tampilkan kartu musik lagu saat ini",
           "• `mqueue` / `mq` — Tampilkan antrean lagu",
+          "• `sp <link Spotify>` — Putar playlist/album/track Spotify *(contoh: `sp https://open.spotify.com/playlist/xxxxxx`)*",
           "• `mhelp` / `mh` — Menampilkan bantuan ini"
         ].join("\n")
       },
@@ -201,6 +202,7 @@ function createHelpEmbed() {
         value: [
           "• `/play <query>` — Putar lagu",
           "• `/search <query>` — Cari lagu dan pilih pilihan",
+          "• `/spotify <url>` — Putar playlist/album/track Spotify",
           "• `/remove <nomor>` — Hapus lagu tertentu dari antrean",
           "• `/lyrics [judul]` — Tampilkan lirik",
           "• `/pause` & `/resume` — Jeda / Lanjut",
@@ -668,6 +670,12 @@ async function handleCommand(interaction) {
     return executeSearch(query, interaction.member, (msg) => interaction.editReply(msg));
   }
 
+  if (command === "spotify") {
+    await interaction.deferReply();
+    const url = interaction.options.getString("url", true);
+    return executePlay(url, interaction.member, interaction.guild, interaction.channel, interaction.channel, (msg) => interaction.editReply(msg));
+  }
+
   if (command === "remove") {
     const pos = interaction.options.getInteger("nomor", true);
     const removed = music.removeTrack(guildId, pos - 1);
@@ -835,6 +843,22 @@ client.on(Events.MessageCreate, async (message) => {
       return message.reply("Gunakan: `m <judul lagu>` (contoh: `m Keshi beside you`)");
     }
     return executeSearch(query, message.member, (replyContent) => message.reply(replyContent), message);
+  }
+
+  // sp / splay / spot (Putar link playlist/album/track Spotify)
+  if (lower.startsWith("sp ") || lower.startsWith("splay ") || lower.startsWith("spot ") || lower === "sp") {
+    const url = content.replace(/^s(play|pot|p)\s*/i, "").trim();
+    if (!url) {
+      return message.reply("Gunakan: `sp <link Spotify>` (contoh: `sp https://open.spotify.com/playlist/xxxxxx`)\nButuh `SPOTIFY_CLIENT_ID` & `SPOTIFY_CLIENT_SECRET` di `.env` untuk playlist/album.");
+    }
+    return executePlay(
+      url,
+      message.member,
+      message.guild,
+      message.channel,
+      message.channel,
+      (replyContent) => message.reply(replyContent)
+    );
   }
 
   // mremove / mdel / mr (Hapus lagu tertentu dari antrean)

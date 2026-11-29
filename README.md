@@ -43,6 +43,28 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 - `/autoplay aktif:<true|false>` — mengulang lagu terakhir ketika antrean habis.
 - `/loop mode:<off|track|queue>` — loop mati, satu lagu, atau seluruh antrean.
 - `/247 aktif:<true|false>` — menyimpan voice channel untuk dicoba sambungkan kembali saat bot restart.
+- `/spotify url:<link>` — putar playlist/album/track Spotify *(butuh `SPOTIFY_CLIENT_ID` & `SPOTIFY_CLIENT_SECRET` di `.env`)*.
+- Prefix chat: `mp`, `m`, `sp`, `ml`, `mpause`, `mresume`, `mskip`, `mn`, `mstop`, `mnp`, `mqueue`, `mq`, `mhelp`, `mh`.
+
+### Spotify (opsional, untuk playlist & album)
+
+1. Buka [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) → **Create App**
+2. Di app, tab **Settings** → salin **Client ID** dan **Client Secret**
+3. Isi di `.env`:
+
+   ```env
+   SPOTIFY_CLIENT_ID=xxxxxx
+   SPOTIFY_CLIENT_SECRET=yyyyyy
+   ```
+
+4. Restart bot. Setelah itu:
+   - `mp https://open.spotify.com/playlist/xxxx` → putar seluruh playlist (maks 100 lagu)
+   - `mp https://open.spotify.com/album/xxxx` → putar album
+   - `mp https://open.spotify.com/track/xxxx` → putar track
+   - `/spotify url:<link>` → sama, via slash command
+   - `sp https://open.spotify.com/playlist/xxxx` → prefix cepat
+
+Audio diputar lewat YouTube (bukan stream Spotify langsung) karena Spotify tidak menyediakan stream audio publik untuk pemutaran ulang. Tanpa credentials, bot hanya bisa putar link track Spotify via oEmbed (fallback).
 
 Pengguna harus berada di voice channel yang sama untuk memakai kontrol pemutaran. Antrean dibatasi 100 lagu per server.
 

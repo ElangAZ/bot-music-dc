@@ -1,7 +1,9 @@
 const { Ytdl } = require("@distube/ytdl-core");
 const ytSearch = require("yt-search");
 const { Readable } = require("node:stream");
-const { validateAudioUrl } = require("./config");
+const { validateAudioUrl, readConfig } = require("./config");
+
+const config = readConfig(process.env);
 
 const ytdl = new Ytdl();
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -58,9 +60,135 @@ async function searchDeezer(query) {
 }
 
 /**
- * Resolves Spotify link (track/album/playlist) via oEmbed & API
+ * Ambil & cache Spotify access token via client_credentials.
+ * Token valid 1 jam, cache sampai 59 menit.
+ */
+let spotifyAccessToken = null;
+let spotifyTokenExpiresAt = 0;
+
+async function getSpotifyAccessToken() {
+  if (spotifyAccessToken && Date.now() < spotifyTokenExpiresAt) {
+    return spotifyAccessToken;
+  }
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: {
+      Authorization: "Basic " + Buffer.from(`${config.spotifyClientId}:${config.spotifyClientSecret}`).toString("base64"),
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    body: "grant_type=client_credentials",
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Spotify token gagal (${res.status}): ${text.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  spotifyAccessToken = json.access_token;
+  spotifyTokenExpiresAt = Date.now() + ((json.expires_in || 3600) - 60) * 1000;
+  return spotifyAccessToken;
+}
+
+/**
+ * Resolves Spotify link (track/album/playlist) via Spotify Web API, fallback oEmbed.
+ * Butuh SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET di .env untuk playlist/album/track.
+ * Tanpa credentials, hanya track via oEmbed yang bisa (fallback).
  */
 async function resolveSpotify(url, requester) {
+  if (config.spotifyClientId && config.spotifyClientSecret) {
+    try {
+      const token = await getSpotifyAccessToken();
+      const m = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album|track|episode|show)\/([a-zA-Z0-9]+)/i);
+      const type = m ? m[1].toLowerCase() : null;
+      const id = m ? m[2] : null;
+
+      if (type === "playlist" && id) {
+        const plRes = await fetch(`https://api.spotify.com/v1/playlists/${id}?limit=100`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!plRes.ok) {
+          console.warn(`Spotify playlist HTTP ${plRes.status}`);
+          return null;
+        }
+        const pl = await plRes.json();
+        const out = (pl.tracks?.items || []).filter((i) => i.track?.id).slice(0, 100).map((item) => {
+          const t = item.track;
+          const title = t.name || "Spotify Track";
+          const artist = (t.artists || []).map((a) => a.name).join(" & ") || "Unknown";
+          const sec = Math.floor((t.duration_ms || 0) / 1000);
+          return {
+            title: `${artist} - ${title}`,
+            query: `${artist} ${title} official audio`,
+            artist,
+            artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
+            source: "spotify",
+            url: `https://open.spotify.com/track/${t.id}`,
+            duration: sec,
+            durationFormatted: formatDuration(sec),
+            thumbnail: (t.album?.images || [])[0]?.url || null,
+            requester
+          };
+        });
+        return out.length > 0 ? out : null;
+      }
+
+      if (type === "album" && id) {
+        const alRes = await fetch(`https://api.spotify.com/v1/albums/${id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!alRes.ok) return null;
+        const al = await alRes.json();
+        const out = (al.tracks?.items || []).filter((t) => t.id).map((t) => {
+          const title = t.name || "Spotify Track";
+          const artist = (t.artists || []).map((a) => a.name).join(" & ") || "Unknown";
+          const sec = Math.floor((t.duration_ms || 0) / 1000);
+          return {
+            title: `${artist} - ${title}`,
+            query: `${artist} ${title} official audio`,
+            artist,
+            artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
+            source: "spotify",
+            url: `https://open.spotify.com/track/${t.id}`,
+            duration: sec,
+            durationFormatted: formatDuration(sec),
+            thumbnail: (al.images || [])[0]?.url || null,
+            requester
+          };
+        });
+        return out.length > 0 ? out : null;
+      }
+
+      if (type === "track" && id) {
+        const trRes = await fetch(`https://api.spotify.com/v1/tracks/${id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!trRes.ok) return null;
+        const tr = await trRes.json();
+        const title = tr.name || "Spotify Track";
+        const artist = (tr.artists || []).map((a) => a.name).join(" & ") || "Unknown";
+        const sec = Math.floor((tr.duration_ms || 0) / 1000);
+        return [{
+          title: `${artist} - ${title}`,
+          query: `${artist} ${title} official audio`,
+          artist,
+          artistId: (tr.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
+          source: "spotify",
+          url: `https://open.spotify.com/track/${tr.id}`,
+          duration: sec,
+          durationFormatted: formatDuration(sec),
+          thumbnail: (tr.album?.images || [])[0]?.url || null,
+          requester
+        }];
+      }
+    } catch (err) {
+      console.warn("Spotify Web API gagal, coba oEmbed:", err.message);
+    }
+  }
+
+  // Fallback: oEmbed (hanya track, tanpa credentials juga bisa)
   try {
     const oembedRes = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, {
       signal: AbortSignal.timeout(5000)
@@ -68,12 +196,10 @@ async function resolveSpotify(url, requester) {
     if (oembedRes.ok) {
       const data = await oembedRes.json();
       const rawTitle = data.title || "Spotify Track";
-      
       const deezerTrack = await searchDeezer(rawTitle);
       const sec = deezerTrack?.duration || 0;
       const title = deezerTrack ? `${deezerTrack.artist?.name} - ${deezerTrack.title}` : rawTitle;
       const thumbnail = data.thumbnail_url || deezerTrack?.album?.cover_big || null;
-
       return [{
         title,
         query: `${title} official audio`,
@@ -90,9 +216,9 @@ async function resolveSpotify(url, requester) {
   } catch (err) {
     console.warn("Spotify oEmbed gagal:", err.message);
   }
-
   return null;
 }
+
 
 /**
  * Resolves Deezer link (track/album)
@@ -247,10 +373,11 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
     }];
   }
 
-  // 2. Cek Spotify link
+  // 2. Cek Spotify link (playlist/album/track; dengan credentials di .env lebih lengkap)
   if (trimmed.includes("spotify.com") || trimmed.startsWith("spotify:")) {
     const spResult = await resolveSpotify(trimmed, requester);
     if (spResult && spResult.length > 0) return spResult;
+    // Jika playlist/album/track tidak bisa diresolve, lanjut ke fallback kata kunci
   }
 
   // 3. Cek Deezer link
@@ -534,5 +661,7 @@ module.exports = {
   formatDuration,
   getAutoplayRecommendation,
   fetchLyrics,
-  searchTracks
+  searchTracks,
+  getSpotifyAccessToken,
+  resolveSpotify
 };
