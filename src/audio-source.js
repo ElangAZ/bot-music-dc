@@ -123,9 +123,124 @@ async function getYouTubePlaylistMeta(playlistId) {
   }
 }
 
+/** Walk JSON rekursif untuk mencari renderer/token di data internal YouTube. */
+function walkYoutubeJson(node, cb) {
+  if (Array.isArray(node)) { node.forEach((x) => walkYoutubeJson(x, cb)); return; }
+  if (!node || typeof node !== "object") return;
+  cb(node);
+  for (const key of Object.keys(node)) walkYoutubeJson(node[key], cb);
+}
+
+/**
+ * Ambil isi playlist Mix (RD...) dari halaman watch + continuation internal YouTube.
+ * Endpoint playlistItems API v3 mengembalikan daftar generik untuk Mix, jadi ini diprioritaskan.
+ */
+async function resolveYouTubeMix(playlistId, requester, maxTracks = 100) {
+  if (!/^RD[A-Za-z0-9_-]{11}$/.test(playlistId)) return null;
+  const videoId = playlistId.slice(2);
+  const pageUrl = `https://www.youtube.com/watch?v=${videoId}&list=${playlistId}&hl=en&gl=ID`;
+  try {
+    const res = await fetch(pageUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        Cookie: "CONSENT=YES+; SOCS=CAI"
+      },
+      signal: AbortSignal.timeout(12000)
+    });
+    const html = await res.text();
+    const keyMatch = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
+    const verMatch = html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/);
+    const initMatch = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+    if (!keyMatch || !initMatch) return null;
+
+    const data = JSON.parse(initMatch[1]);
+    const seen = new Map();
+    const tokens = [];
+    let panelTitle = "";
+
+    function collect(node) {
+      walkYoutubeJson(node, (n) => {
+        const v = n.playlistPanelVideoRenderer || n.playlistVideoRenderer;
+        if (v?.videoId) {
+          const title = (v.title?.runs || []).map((r) => r.text).join("") || v.title?.simpleText || "";
+          if (!seen.has(v.videoId)) seen.set(v.videoId, { id: v.videoId, title });
+        }
+        if (n.playlistPanelRenderer?.title) {
+          const t = (n.playlistPanelRenderer.title.runs || []).map((r) => r.text).join("");
+          if (t) panelTitle = t;
+        }
+        if (n.continuationCommand?.token) tokens.push(n.continuationCommand.token);
+        if (n.continuationEndpoint?.continuationCommand?.token) tokens.push(n.continuationEndpoint.continuationCommand.token);
+      });
+    }
+
+    collect(data);
+    const version = verMatch ? verMatch[1] : "2.20240101.00.00";
+    const key = keyMatch[1];
+    let token = [...new Set(tokens)][0] || null;
+
+    // Ambil halaman lanjutan (jika ada) sampai maxTracks terpenuhi
+    for (let page = 0; page < 5 && token && seen.size < maxTracks; page += 1) {
+      try {
+        const contRes = await fetch(`https://www.youtube.com/youtubei/v1/browse?key=${encodeURIComponent(key)}&prettyPrint=false`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            "X-YouTube-Client-Name": "1",
+            "X-YouTube-Client-Version": version
+          },
+          body: JSON.stringify({
+            context: { client: { clientName: "WEB", clientVersion: version, hl: "en", gl: "ID" } },
+            continuation: token
+          }),
+          signal: AbortSignal.timeout(12000)
+        });
+        if (!contRes.ok) break;
+        collect(await contRes.json());
+        const nextToken = [...new Set(tokens)].find((t) => t !== token);
+        token = nextToken || null;
+      } catch {
+        break;
+      }
+    }
+
+    const all = [...seen.values()];
+    if (all.length === 0) return null;
+    const limited = all.slice(0, maxTracks);
+    const title = panelTitle || (await getYouTubePlaylistMeta(playlistId))?.title || "YouTube Mix";
+    const playlistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
+    return limited.map((item, index) => ({
+      title: item.title || "YouTube Video",
+      source: "youtube",
+      url: `https://www.youtube.com/watch?v=${item.id}`,
+      duration: 0,
+      durationFormatted: "00:00",
+      thumbnail: `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
+      requester,
+      isPlaylist: true,
+      playlistTitle: title,
+      playlistUrl,
+      playlistTotal: all.length,
+      playlistAdded: limited.length,
+      playlistIndex: index + 1
+    }));
+  } catch (err) {
+    console.warn("Resolve YouTube Mix gagal:", err.message);
+    return null;
+  }
+}
+
 async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
   const playlistId = extractYouTubePlaylistId(url);
   if (!playlistId) return null;
+
+  // Mix (RD...) harus diambil dari halaman watch, bukan playlistItems API v3
+  if (/^RD[A-Za-z0-9_-]{11}$/.test(playlistId)) {
+    const mix = await resolveYouTubeMix(playlistId, requester, maxTracks);
+    if (mix && mix.length > 0) return mix;
+  }
 
   const meta = await getYouTubePlaylistMeta(playlistId);
   const playlistTitle = meta?.title || "YouTube Playlist";
