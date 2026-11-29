@@ -238,18 +238,19 @@ function createHelpEmbed() {
 // Timer untuk mengupdate timeplay progress bar secara langsung
 const progressIntervals = new Map();
 
-function startProgressUpdater(guildId, queue, message) {
+function startProgressUpdater(guildId, queue) {
   if (progressIntervals.has(guildId)) {
     clearInterval(progressIntervals.get(guildId));
   }
 
   const interval = setInterval(async () => {
-    if (!queue.current || !message || queue.player?.state?.status !== "playing") {
+    const cardMessage = queue.cardMessage;
+    if (!queue.current || !cardMessage || queue.player?.state?.status !== "playing") {
       return;
     }
     try {
-      const updatedEmbed = createMusicCard("Now playing", queue.current, queue, message.guild);
-      await message.edit({ embeds: [updatedEmbed], components: createControlRows(queue) });
+      const updatedEmbed = createMusicCard("Now playing", queue.current, queue, cardMessage.guild);
+      await cardMessage.edit({ embeds: [updatedEmbed], components: createControlRows(queue) });
     } catch {
       clearInterval(interval);
       progressIntervals.delete(guildId);
@@ -271,7 +272,10 @@ music.events.on("trackStart", async ({ guildId, queue, track }) => {
   stopProgressUpdater(guildId);
   queue.startedAt = Date.now();
 
-  // Hapus kartu lagu sebelumnya agar chat bersih tidak menumpuk
+  const cardGeneration = (queue.cardGeneration || 0) + 1;
+  queue.cardGeneration = cardGeneration;
+
+  // Bersihkan kartu lama dari versi sebelumnya (kalau masih tersimpan)
   if (queue.lastCardMessage) {
     try {
       await queue.lastCardMessage.delete();
@@ -284,10 +288,24 @@ music.events.on("trackStart", async ({ guildId, queue, track }) => {
   if (!queue.textChannel) return;
   try {
     const embed = createMusicCard("Now playing", track, queue);
-    const sentMsg = await queue.textChannel.send({ embeds: [embed], components: createControlRows(queue) });
-    queue.cardMessage = sentMsg;
-    queue.lastCardMessage = sentMsg;
-    startProgressUpdater(guildId, queue, sentMsg);
+    const payload = { embeds: [embed], components: createControlRows(queue) };
+
+    // Pakai SATU pesan kartu yang di-edit, jangan kirim kartu baru tiap lagu
+    if (queue.cardMessage) {
+      try {
+        await queue.cardMessage.edit(payload);
+      } catch {
+        queue.cardMessage = null;
+      }
+    }
+    if (!queue.cardMessage) {
+      queue.cardMessage = await queue.textChannel.send(payload);
+    }
+
+    // Event lama yang selesai belakangan tidak boleh menimpa kartu lagu yang lebih baru
+    if (queue.cardGeneration !== cardGeneration) return;
+
+    startProgressUpdater(guildId, queue);
   } catch (err) {
     logger.error(`[${guildId}] Gagal mengirim kartu musik:`, err);
   }
