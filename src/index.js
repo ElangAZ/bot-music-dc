@@ -139,10 +139,21 @@ function createMusicCard(statusTitle, track, queue, guild) {
   const elapsedFormatted = formatDuration(elapsedSec);
   const progressBar = createProgressBar(elapsedSec, track.duration);
 
+  const playlistLines = [];
+  if (track.isPlaylist) {
+    const label = track.playlistUrl
+      ? `[${track.playlistTitle || "YouTube Playlist"}](${track.playlistUrl})`
+      : `**${track.playlistTitle || "YouTube Playlist"}**`;
+    const pos = track.playlistIndex ? ` • lagu ke-${track.playlistIndex}` : "";
+    const total = track.playlistTotal ? ` • **${track.playlistTotal} lagu**` : "";
+    playlistLines.push(`• 📃 Playlist: ${label}${pos}${total}`);
+  }
+
   const descriptionLines = [
     `[${track.title}](${track.url?.startsWith("http") ? track.url : "https://youtube.com"})`,
     "",
     `• Added by ${requesterDisplay}`,
+    ...playlistLines,
     `• \`${channelName}\``,
     "",
     `Queue Size: **${queueCount}** - Volume: **${queue.volume}%** - Loop: **${loopDisplay}**`,
@@ -154,7 +165,9 @@ function createMusicCard(statusTitle, track, queue, guild) {
   const embed = new EmbedBuilder()
     .setColor(0x5865F2)
     .setAuthor({
-      name: statusTitle || "Now playing",
+      name: track.isPlaylist
+        ? `${statusTitle || "Now playing"} • Playlist`
+        : (statusTitle || "Now playing"),
       iconURL: client.user.displayAvatarURL()
     })
     .setDescription(descriptionLines.join("\n"))
@@ -573,7 +586,10 @@ async function executePlay(query, member, guild, channel, textChannel, sendReply
         }
         return replyMsg;
       } else {
-        const loadingMsg = await sendReply({ content: `🎵 Memuat dan memutar **${track.title}**...` });
+        const loadingText = track.isPlaylist
+          ? `📃 Memuat playlist **${track.playlistTitle || "YouTube Playlist"}** (${track.playlistTotal || track.playlistAdded || 1} lagu) dan memutar lagu pertamanya...`
+          : `🎵 Memuat dan memutar **${track.title}**...`;
+        const loadingMsg = await sendReply({ content: loadingText });
         // Hapus pesan loading setelah 5 detik begitu kartu utama muncul
         if (loadingMsg?.delete) {
           setTimeout(() => loadingMsg.delete().catch(() => {}), 5000);
@@ -582,11 +598,29 @@ async function executePlay(query, member, guild, channel, textChannel, sendReply
       }
     } else {
       const { count } = music.addTracks(guildId, tracks, getDefaults(guildId));
+      const first = tracks[0];
+      const isPlaylist = Boolean(first?.isPlaylist);
+      const playlistLabel = isPlaylist
+        ? (first.playlistUrl
+            ? `[${first.playlistTitle || "YouTube Playlist"}](${first.playlistUrl})`
+            : `**${first.playlistTitle || "YouTube Playlist"}**`)
+        : null;
       const embed = new EmbedBuilder()
         .setColor(0x5865F2)
-        .setAuthor({ name: "Playlist Added", iconURL: client.user.displayAvatarURL() })
-        .setTitle(`Menambahkan ${count} lagu ke antrean`)
-        .setDescription(`🎵 Diminta oleh: <@${requesterId}>\nAntrean saat ini: **${queue.tracks.length} lagu**`)
+        .setAuthor({
+          name: isPlaylist ? "Playlist YouTube" : "Playlist Added",
+          iconURL: client.user.displayAvatarURL()
+        })
+        .setTitle(isPlaylist
+          ? `Menambahkan ${count} lagu dari playlist`
+          : `Menambahkan ${count} lagu ke antrean`)
+        .setDescription([
+          `🎵 Diminta oleh: <@${requesterId}>`,
+          isPlaylist
+            ? `📃 Playlist: ${playlistLabel}\n💿 Total lagu di playlist: **${first.playlistTotal || count}**\n➕ Ditambahkan ke antrean: **${count}** lagu`
+            : null,
+          `Antrean saat ini: **${queue.tracks.length} lagu**`
+        ].filter(Boolean).join("\n"))
         .setFooter({ text: `Volume: ${queue.volume}% — Millea • ${getIndonesianTime()} WIB` });
 
       const replyMsg = await sendReply({ embeds: [embed], components: createControlRows(queue) });
@@ -747,8 +781,10 @@ async function handleCommand(interaction) {
       return interaction.reply("⏹️ Musik dihentikan dan antrean dikosongkan.");
     }
     case "queue": {
-      const current = queue.current ? `Sedang diputar: **${queue.current.title}**` : "Tidak ada lagu yang sedang diputar.";
-      const tracks = queue.tracks.slice(0, 15).map((track, index) => `${index + 1}. ${track.title} (${track.durationFormatted || "00:00"})`);
+      const current = queue.current
+        ? `Sedang diputar: **${queue.current.title}**${queue.current.isPlaylist ? `\n📃 Playlist: **${queue.current.playlistTitle || "YouTube Playlist"}** (lagu ${queue.current.playlistIndex || 1}/${queue.current.playlistTotal || queue.current.playlistAdded || 1})` : ""}`
+        : "Tidak ada lagu yang sedang diputar.";
+      const tracks = queue.tracks.slice(0, 15).map((track, index) => `${index + 1}. ${track.title}${track.isPlaylist ? " 📃" : ""} (${track.durationFormatted || "00:00"})`);
       const more = queue.tracks.length > tracks.length ? `\n...dan ${queue.tracks.length - tracks.length} lagu lainnya.` : "";
       return interaction.reply({
         embeds: [new EmbedBuilder()
@@ -962,8 +998,10 @@ client.on(Events.MessageCreate, async (message) => {
   // mqueue
   if (lower === "mqueue" || lower === "mq") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
-    const current = queue.current ? `Sedang diputar: **${queue.current.title}**` : "Tidak ada lagu yang sedang diputar.";
-    const tracks = queue.tracks.slice(0, 15).map((track, index) => `${index + 1}. ${track.title} (${track.durationFormatted || "00:00"})`);
+    const current = queue.current
+      ? `Sedang diputar: **${queue.current.title}**${queue.current.isPlaylist ? `\n📃 Playlist: **${queue.current.playlistTitle || "YouTube Playlist"}** (lagu ${queue.current.playlistIndex || 1}/${queue.current.playlistTotal || queue.current.playlistAdded || 1})` : ""}`
+      : "Tidak ada lagu yang sedang diputar.";
+    const tracks = queue.tracks.slice(0, 15).map((track, index) => `${index + 1}. ${track.title}${track.isPlaylist ? " 📃" : ""} (${track.durationFormatted || "00:00"})`);
     const more = queue.tracks.length > tracks.length ? `\n...dan ${queue.tracks.length - tracks.length} lagu lainnya.` : "";
     return message.reply({
       embeds: [new EmbedBuilder()

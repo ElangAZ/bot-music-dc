@@ -99,9 +99,38 @@ function extractYouTubePlaylistId(url) {
   return m ? m[1] : null;
 }
 
+/**
+ * Ambil judul & total lagu playlist dari YouTube Data API v3.
+ * Mengembalikan null kalau API key tidak ada / gagal.
+ */
+async function getYouTubePlaylistMeta(playlistId) {
+  if (!config.youtubeApiKey) return null;
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&id=${encodeURIComponent(playlistId)}&key=${encodeURIComponent(config.youtubeApiKey)}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!res.ok) return null;
+    const json = await res.json();
+    const item = json.items?.[0];
+    if (!item) return null;
+    return {
+      title: item.snippet?.title || "YouTube Playlist",
+      totalCount: Number(item.contentDetails?.itemCount || 0)
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
   const playlistId = extractYouTubePlaylistId(url);
   if (!playlistId) return null;
+
+  const meta = await getYouTubePlaylistMeta(playlistId);
+  const playlistTitle = meta?.title || "YouTube Playlist";
+  const playlistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
+  const playlistTotal = meta?.totalCount || 0;
 
   // 1. Cara utama: YouTube Data API v3 (butuh YOUTUBE_API_KEY)
   if (config.youtubeApiKey) {
@@ -129,7 +158,9 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
 
       if (allItems.length === 0) return null;
 
-      return allItems.slice(0, maxTracks).map((item) => {
+      const limited = allItems.slice(0, maxTracks);
+      const total = playlistTotal || limited.length;
+      return limited.map((item, index) => {
         const videoId = item.contentDetails?.videoId;
         const title = item.snippet?.title || "YouTube Video";
         return {
@@ -139,7 +170,13 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
           duration: 0,
           durationFormatted: "00:00",
           thumbnail: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || null,
-          requester
+          requester,
+          isPlaylist: true,
+          playlistTitle,
+          playlistUrl,
+          playlistTotal: total,
+          playlistAdded: limited.length,
+          playlistIndex: index + 1
         };
       });
     } catch (err) {
@@ -157,14 +194,22 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
     if (html.includes("We can't find that playlist") || html.includes("playlist does not exist")) return null;
     const ids = [...new Set([...html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)].map((m) => m[1]))];
     if (ids.length === 0) return null;
-    return ids.slice(0, maxTracks).map((videoId) => ({
+    const limitedIds = ids.slice(0, maxTracks);
+    const total = playlistTotal || limitedIds.length;
+    return limitedIds.map((videoId, index) => ({
       title: "YouTube Video",
       source: "youtube",
       url: `https://www.youtube.com/watch?v=${videoId}`,
       duration: 0,
       durationFormatted: "00:00",
       thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      requester
+      requester,
+      isPlaylist: true,
+      playlistTitle,
+      playlistUrl,
+      playlistTotal: total,
+      playlistAdded: limitedIds.length,
+      playlistIndex: index + 1
     }));
   } catch (err) {
     console.warn("YouTube playlist scrape gagal:", err.message);
