@@ -90,6 +90,89 @@ async function getSpotifyAccessToken() {
 }
 
 /**
+ * Resolves playlist YouTube (list=xxx) via YouTube Data API v3.
+ * Butuh YOUTUBE_API_KEY di .env. Mengembalikan daftar track object (maks sesuai MAX).
+ * Fallback: scrape HTML (untuk playlist yang video-nya di-render awal).
+ */
+function extractYouTubePlaylistId(url) {
+  const m = url.match(/list=([A-Za-z0-9_-]+)/i);
+  return m ? m[1] : null;
+}
+
+async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
+  const playlistId = extractYouTubePlaylistId(url);
+  if (!playlistId) return null;
+
+  // 1. Cara utama: YouTube Data API v3 (butuh YOUTUBE_API_KEY)
+  if (config.youtubeApiKey) {
+    try {
+      const base = `https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails,snippet&playlistId=${encodeURIComponent(playlistId)}&maxResults=${maxTracks}&key=${encodeURIComponent(config.youtubeApiKey)}`;
+      let urlToFetch = base;
+      const allItems = [];
+      let pageToken = "";
+      // Ambil sampai maxTracks atau semua halaman (batas 5 halaman * 50 = 250, cukup)
+      for (let page = 0; page < 5 && allItems.length < maxTracks; page++) {
+        const u = urlToFetch + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+        const res = await fetch(u, { signal: AbortSignal.timeout(10000) });
+        if (!res.ok) {
+          const txt = await res.text();
+          console.warn(`YouTube API playlist HTTP ${res.status}:`, txt.slice(0, 200));
+          break;
+        }
+        const json = await res.json();
+        const items = json.items || [];
+        allItems.push(...items);
+        pageToken = json.nextPageToken || "";
+        if (!pageToken) break;
+        urlToFetch = base;
+      }
+
+      if (allItems.length === 0) return null;
+
+      return allItems.slice(0, maxTracks).map((item) => {
+        const videoId = item.contentDetails?.videoId;
+        const title = item.snippet?.title || "YouTube Video";
+        return {
+          title,
+          source: "youtube",
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          duration: 0,
+          durationFormatted: "00:00",
+          thumbnail: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || null,
+          requester
+        };
+      });
+    } catch (err) {
+      console.warn("YouTube Data API playlist gagal:", err.message);
+    }
+  }
+
+  // 2. Fallback: scrape HTML (bagian kecil video yang di-render)
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}&hl=en`,
+      { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en-US,en", Cookie: "CONSENT=YES+; SOCS=CAI" }, signal: AbortSignal.timeout(10000) }
+    );
+    const html = await res.text();
+    if (html.includes("We can't find that playlist") || html.includes("playlist does not exist")) return null;
+    const ids = [...new Set([...html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)].map((m) => m[1]))];
+    if (ids.length === 0) return null;
+    return ids.slice(0, maxTracks).map((videoId) => ({
+      title: "YouTube Video",
+      source: "youtube",
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      duration: 0,
+      durationFormatted: "00:00",
+      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      requester
+    }));
+  } catch (err) {
+    console.warn("YouTube playlist scrape gagal:", err.message);
+  }
+  return null;
+}
+
+/**
  * Resolves Spotify link (track/album/playlist) via Spotify Web API, fallback oEmbed.
  * Butuh SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET di .env untuk playlist/album/track.
  * Tanpa credentials, hanya track via oEmbed yang bisa (fallback).
@@ -342,6 +425,12 @@ async function searchTracks(query, requester = null) {
 async function resolveTracks(query, allowedHosts = [], requester = null) {
   const trimmed = query.trim();
 
+  // 0. Cek YouTube playlist URL (list=xxx) - prioritaskan sebelum single video
+  if (/youtube\.com\/playlist|youtu\.be\/playlist|\blist=([A-Za-z0-9_-]{10,})/i.test(trimmed)) {
+    const ytPl = await resolveYouTubePlaylist(trimmed, requester);
+    if (ytPl && ytPl.length > 0) return ytPl;
+  }
+
   // 1. Cek YouTube URL (watch, youtu.be, shorts)
   const ytVideoId = extractYouTubeId(trimmed);
   if (ytVideoId) {
@@ -377,7 +466,11 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
   if (trimmed.includes("spotify.com") || trimmed.startsWith("spotify:")) {
     const spResult = await resolveSpotify(trimmed, requester);
     if (spResult && spResult.length > 0) return spResult;
-    // Jika playlist/album/track tidak bisa diresolve, lanjut ke fallback kata kunci
+    // Spotify gagal diresolve (403/privat/Development mode) -> jangan lanjut ke direct URL
+    throw new Error(
+      "Tidak dapat mengakses playlist/track Spotify ini. Pastikan app Spotify sudah Production mode, " +
+      "atau playlist tidak privat. (Detail: endpoint Spotify menolak akses saat ini.)"
+    );
   }
 
   // 3. Cek Deezer link
@@ -663,5 +756,7 @@ module.exports = {
   fetchLyrics,
   searchTracks,
   getSpotifyAccessToken,
-  resolveSpotify
+  resolveSpotify,
+  resolveYouTubePlaylist,
+  extractYouTubePlaylistId
 };

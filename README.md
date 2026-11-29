@@ -66,6 +66,25 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 
 Audio diputar lewat YouTube (bukan stream Spotify langsung) karena Spotify tidak menyediakan stream audio publik untuk pemutaran ulang. Tanpa credentials, bot hanya bisa putar link track Spotify via oEmbed (fallback).
 
+### Playlist YouTube (opsional, butuh API key)
+
+Untuk putar playlist YouTube (`mp <link playlist>` atau `/play <link playlist>`):
+
+1. Buka [console.cloud.google.com](https://console.cloud.google.com) → buat project (atau pakai yang sudah ada)
+2. **APIs & Services** → **Library** → cari **YouTube Data API v3** → **Enable**
+3. **APIs & Services** → **Credentials** → **Create credentials** → **API key** → copy
+4. Isi di `.env`:
+
+   ```env
+   YOUTUBE_API_KEY=AIzaSy...
+   ```
+
+5. Restart bot. Setelah itu:
+   - `mp https://www.youtube.com/playlist?list=xxxxxx` → putar seluruh playlist (maks 100 lagu)
+   - `/play https://www.youtube.com/playlist?list=xxxxxx` → sama, via slash command
+
+> Tanpa `YOUTUBE_API_KEY`, bot masih bisa scrape beberapa playlist, tapi karena YouTube memuat daftar video secara lazy-load, hasil scrape sering kosong. API key adalah cara yang andal.
+
 Pengguna harus berada di voice channel yang sama untuk memakai kontrol pemutaran. Antrean dibatasi 100 lagu per server.
 
 ## Hosting 24/7 dengan Docker

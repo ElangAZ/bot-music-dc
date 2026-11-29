@@ -64,6 +64,7 @@ function readConfig(env = process.env) {
     dashboardToken,
     spotifyClientId: (env.SPOTIFY_CLIENT_ID || "").trim(),
     spotifyClientSecret: (env.SPOTIFY_CLIENT_SECRET || "").trim(),
+    youtubeApiKey: (env.YOUTUBE_API_KEY || "").trim(),
     dataDir: path.resolve(env.DATA_DIR || "./data")
   };
 }

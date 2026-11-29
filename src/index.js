@@ -194,6 +194,7 @@ function createHelpEmbed() {
           "• `mnp` — Tampilkan kartu musik lagu saat ini",
           "• `mqueue` / `mq` — Tampilkan antrean lagu",
           "• `sp <link Spotify>` — Putar playlist/album/track Spotify *(contoh: `sp https://open.spotify.com/playlist/xxxxxx`)*",
+          "• `mp <link YouTube playlist>` — Putar seluruh playlist YouTube *(contoh: `mp https://www.youtube.com/playlist?list=xxxxxx`)*",
           "• `mhelp` / `mh` — Menampilkan bantuan ini"
         ].join("\n")
       },
@@ -203,6 +204,7 @@ function createHelpEmbed() {
           "• `/play <query>` — Putar lagu",
           "• `/search <query>` — Cari lagu dan pilih pilihan",
           "• `/spotify <url>` — Putar playlist/album/track Spotify",
+          "• `/queue` & `/nowplaying` — Status antrean & lagu saat ini",
           "• `/remove <nomor>` — Hapus lagu tertentu dari antrean",
           "• `/lyrics [judul]` — Tampilkan lirik",
           "• `/pause` & `/resume` — Jeda / Lanjut",
