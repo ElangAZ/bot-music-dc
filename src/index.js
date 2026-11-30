@@ -166,6 +166,11 @@ function createControlRows(queue) {
       .setEmoji("🔄")
       .setStyle(queue?.autoplay ? ButtonStyle.Success : ButtonStyle.Secondary),
     new ButtonBuilder()
+      .setCustomId("ada_loop_toggle")
+      .setLabel("Loop")
+      .setEmoji("🔁")
+      .setStyle(queue?.loopMode && queue.loopMode !== "off" ? ButtonStyle.Success : ButtonStyle.Secondary),
+    new ButtonBuilder()
       .setCustomId("ada_lyrics_btn")
       .setLabel("Lyrics")
       .setEmoji("📝")
@@ -588,8 +593,36 @@ async function handleButton(interaction) {
       const nextState = !queue.autoplay;
       music.setAutoplay(guildId, nextState, getDefaults(guildId));
       settings.update(guildId, { autoplay: nextState });
+      if (queue.cardMessage && queue.current) {
+        const statusTitle = queue.player.state.status === "paused" ? "Paused" : "Now playing";
+        void updateMusicCard(queue, {
+          embeds: [createMusicCard(statusTitle, queue.current, queue, interaction.guild)],
+          components: createControlRows(queue)
+        }, queue.cardGeneration);
+      }
       return interaction.reply({
         content: nextState ? "🔄 **AutoPlay aktif**: Lagu rekomendasi genre serupa akan diputar otomatis." : "🔄 **AutoPlay nonaktif**.",
+        flags: MessageFlags.Ephemeral
+      });
+    }
+
+    case "ada_loop_toggle": {
+      const nextMode = queue.loopMode === "off"
+        ? "track"
+        : queue.loopMode === "track"
+          ? "queue"
+          : "off";
+      music.setLoopMode(guildId, nextMode, getDefaults(guildId));
+      settings.update(guildId, { loopMode: nextMode });
+      if (queue.cardMessage && queue.current) {
+        const statusTitle = queue.player.state.status === "paused" ? "Paused" : "Now playing";
+        void updateMusicCard(queue, {
+          embeds: [createMusicCard(statusTitle, queue.current, queue, interaction.guild)],
+          components: createControlRows(queue)
+        }, queue.cardGeneration);
+      }
+      return interaction.reply({
+        content: `🔁 Mode loop diatur ke **${nextMode}**.`,
         flags: MessageFlags.Ephemeral
       });
     }
@@ -938,6 +971,13 @@ async function handleCommand(interaction) {
       const mode = interaction.options.getString("mode", true);
       music.setLoopMode(guildId, mode, getDefaults(guildId));
       settings.update(guildId, { loopMode: mode });
+      if (queue.cardMessage && queue.current) {
+        const statusTitle = queue.player.state.status === "paused" ? "Paused" : "Now playing";
+        void updateMusicCard(queue, {
+          embeds: [createMusicCard(statusTitle, queue.current, queue, interaction.guild)],
+          components: createControlRows(queue)
+        }, queue.cardGeneration);
+      }
       return interaction.reply(`Mode loop diatur ke **${mode}**.`);
     }
     case "247": {
