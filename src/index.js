@@ -181,46 +181,13 @@ function createControlRows(queue) {
 }
 
 /**
- * Membuat progress bar dinamis berjalan
- */
-function createProgressBar(currentSec, totalSec) {
-  const totalBars = 20;
-  if (!totalSec || totalSec <= 0) {
-    return "🟣" + "━".repeat(totalBars);
-  }
-  const progressRatio = Math.min(Math.max(currentSec / totalSec, 0), 1);
-  const currentPos = Math.round(progressRatio * totalBars);
-
-  let bar = "";
-  for (let i = 0; i <= totalBars; i++) {
-    if (i === currentPos) {
-      bar += "🟣";
-    } else {
-      bar += "━";
-    }
-  }
-  return bar;
-}
-
-/**
  * Membuat Embed UI Kartu Pemutar Modern FlaviBot
  */
 function createMusicCard(statusTitle, track, queue, guild) {
   const queueCount = queue.tracks.length;
   const loopDisplay = queue.loopMode === "track" ? "Track" : queue.loopMode === "queue" ? "Queue" : "Off";
-  const duration = track.durationFormatted || formatDuration(track.duration) || "00:00";
   const channelName = queue.voiceChannelName ? `🔊 ${queue.voiceChannelName}` : "🔊 Voice Channel";
   const requesterDisplay = track.requesterId ? `<@${track.requesterId}>` : (track.requester || "User");
-
-  let elapsedSec = 0;
-  if (queue.startedAt) {
-    elapsedSec = Math.floor((Date.now() - queue.startedAt) / 1000);
-    if (track.duration && elapsedSec > track.duration) {
-      elapsedSec = track.duration;
-    }
-  }
-  const elapsedFormatted = formatDuration(elapsedSec);
-  const progressBar = createProgressBar(elapsedSec, track.duration);
 
   const playlistLines = [];
   if (track.isPlaylist) {
@@ -239,10 +206,7 @@ function createMusicCard(statusTitle, track, queue, guild) {
     ...playlistLines,
     `• \`${channelName}\``,
     "",
-    `Queue Size: **${queueCount}** - Volume: **${queue.volume}%** - Loop: **${loopDisplay}**`,
-    "",
-    `${progressBar}`,
-    `\`${elapsedFormatted}\`${" ".repeat(25)}\`${duration}\``
+    `Queue Size: **${queueCount}** - Volume: **${queue.volume}%** - Loop: **${loopDisplay}**`
   ];
 
   const embed = new EmbedBuilder()
@@ -275,7 +239,7 @@ function createHelpEmbed() {
       name: "Panduan & Perintah Millea Music Bot",
       iconURL: client.user.displayAvatarURL()
     })
-    .setDescription("Bot musik Millea dengan UI modern, pemutar akurat, progress bar waktu berjalan, lirik publik, dan pencarian lagu!")
+    .setDescription("Bot musik Millea dengan kontrol musik, lirik publik, dan pencarian lagu.")
     .addFields(
       {
         name: "⚡ Prefix Commands (Ketik langsung di chat):",
@@ -330,43 +294,7 @@ function createHelpEmbed() {
     });
 }
 
-// Timer untuk mengupdate timeplay progress bar secara langsung
-const progressIntervals = new Map();
-
-function startProgressUpdater(guildId, queue) {
-  if (progressIntervals.has(guildId)) {
-    clearInterval(progressIntervals.get(guildId));
-  }
-
-  const interval = setInterval(async () => {
-    const cardMessage = queue.cardMessage;
-    if (!queue.current || !cardMessage || queue.player?.state?.status !== "playing") {
-      return;
-    }
-    try {
-      const generation = queue.cardGeneration;
-      const updatedEmbed = createMusicCard("Now playing", queue.current, queue, cardMessage.guild);
-      const updated = await updateMusicCard(queue, { embeds: [updatedEmbed], components: createControlRows(queue) }, generation);
-      if (!updated && queue.cardGeneration === generation && progressIntervals.get(guildId) === interval) {
-        stopProgressUpdater(guildId);
-      }
-    } catch (error) {
-      logger.error(`[${guildId}] Gagal memperbarui progress musik:`, error);
-    }
-  }, 8000);
-
-  progressIntervals.set(guildId, interval);
-}
-
-function stopProgressUpdater(guildId) {
-  if (progressIntervals.has(guildId)) {
-    clearInterval(progressIntervals.get(guildId));
-    progressIntervals.delete(guildId);
-  }
-}
-
 function stopMusic(guildId, status = "⏹️ Musik dihentikan dan antrean dikosongkan.") {
-  stopProgressUpdater(guildId);
   const queue = music.queues.get(guildId);
   if (queue) {
     const generation = (queue.cardGeneration || 0) + 1;
@@ -379,7 +307,6 @@ function stopMusic(guildId, status = "⏹️ Musik dihentikan dan antrean dikoso
 }
 
 function skipMusic(guildId, queue) {
-  stopProgressUpdater(guildId);
   if (!music.skip(guildId)) return false;
   if (!queue.current && queue.tracks.length === 0) {
     const generation = (queue.cardGeneration || 0) + 1;
@@ -402,23 +329,16 @@ async function movePlayerCardToBottom(queue) {
   if (!track || !queue.textChannel) return false;
   const generation = queue.cardGeneration || 0;
   const embed = createMusicCard("Now playing", track, queue, queue.textChannel.guild);
-  const updated = await updateMusicCard(
+  return updateMusicCard(
     queue,
     { embeds: [embed], components: createControlRows(queue) },
     generation,
     { replace: true }
   );
-  if (updated && queue.current === track && queue.player?.state?.status === "playing") {
-    startProgressUpdater(queue.guildId, queue);
-  }
-  return updated;
 }
 
 // Event otomatis saat lagu mulai diputar
 music.events.on("trackStart", async ({ guildId, queue, track }) => {
-  stopProgressUpdater(guildId);
-  queue.startedAt = Date.now();
-
   const cardGeneration = (queue.cardGeneration || 0) + 1;
   queue.cardGeneration = cardGeneration;
 
@@ -437,12 +357,7 @@ music.events.on("trackStart", async ({ guildId, queue, track }) => {
     const embed = createMusicCard("Now playing", track, queue);
     const payload = { embeds: [embed], components: createControlRows(queue) };
 
-    const updated = await updateMusicCard(queue, payload, cardGeneration, { replace: true });
-
-    // Event lama yang selesai belakangan tidak boleh menimpa kartu lagu yang lebih baru
-    if (!updated || queue.cardGeneration !== cardGeneration || queue.current !== track) return;
-
-    startProgressUpdater(guildId, queue);
+    await updateMusicCard(queue, payload, cardGeneration, { replace: true });
   } catch (err) {
     logger.error(`[${guildId}] Gagal mengirim kartu musik:`, err);
   }
@@ -476,7 +391,6 @@ async function connectToVoice(guild, channel, inviterMember = null) {
     });
 
     connection.on(VoiceConnectionStatus.Destroyed, () => {
-      stopProgressUpdater(guild.id);
       const queue = music.queues.get(guild.id);
       if (queue) {
         queue.connection = null;
@@ -1265,7 +1179,6 @@ process.on("SIGINT", () => {
   logger.info("Mematikan bot...");
   dashboard.close();
   for (const [guildId] of music.queues) {
-    stopProgressUpdater(guildId);
     music.stop(guildId);
   }
   client.destroy();
@@ -1276,7 +1189,6 @@ process.on("SIGTERM", () => {
   logger.info("Mematikan bot...");
   dashboard.close();
   for (const [guildId] of music.queues) {
-    stopProgressUpdater(guildId);
     music.stop(guildId);
   }
   client.destroy();
