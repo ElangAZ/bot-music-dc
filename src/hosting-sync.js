@@ -1,5 +1,5 @@
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 
 const REPO_URL = "https://github.com/ElangAZ/bot-music-dc.git";
 const SYNC_FLAG = "MILLEA_GIT_SYNCED";
@@ -26,21 +26,65 @@ function runGit(root, args) {
   return (result.stdout || "").trim();
 }
 
+function runGitAsync(root, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, {
+      cwd: root,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, 30_000);
+
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout = `${stdout}${chunk}`.slice(-8000);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr = `${stderr}${chunk}`.slice(-8000);
+    });
+    child.on("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.on("close", (status) => {
+      clearTimeout(timeout);
+      if (timedOut) {
+        reject(new Error(`git ${args.join(" ")} timed out after 30 seconds`));
+        return;
+      }
+      if (status !== 0) {
+        const detail = (stderr || stdout).trim();
+        reject(new Error(`git ${args.join(" ")} gagal${detail ? `: ${detail.slice(0, 300)}` : ""}`));
+        return;
+      }
+      resolve(stdout.trim());
+    });
+  });
+}
+
 function startHostingSyncWatcher(root, entry) {
   let syncInProgress = false;
 
   console.log(`[hosting-sync] Pemantauan GitHub aktif (cek tiap ${SYNC_INTERVAL_MS / 1000} detik).`);
-  setInterval(() => {
+  setInterval(async () => {
     if (syncInProgress) return;
     syncInProgress = true;
     try {
-      runGit(root, ["fetch", "origin", "main"]);
-      const localCommit = runGit(root, ["rev-parse", "HEAD"]);
-      const remoteCommit = runGit(root, ["rev-parse", "origin/main"]);
+      await runGitAsync(root, ["fetch", "origin", "main"]);
+      const localCommit = await runGitAsync(root, ["rev-parse", "HEAD"]);
+      const remoteCommit = await runGitAsync(root, ["rev-parse", "origin/main"]);
       if (localCommit === remoteCommit) return;
 
-      runGit(root, ["checkout", "-B", "main", "origin/main"]);
-      runGit(root, ["reset", "--hard", "origin/main"]);
+      await runGitAsync(root, ["checkout", "-B", "main", "origin/main"]);
+      await runGitAsync(root, ["reset", "--hard", "origin/main"]);
       console.log(`[hosting-sync] Commit baru tersedia (${remoteCommit.slice(0, 7)}), restart bot...`);
       process.exit(RESTART_EXIT_CODE);
     } catch (error) {
@@ -101,3 +145,4 @@ function syncHostingRepo() {
 module.exports = syncHostingRepo;
 module.exports.syncHostingRepo = syncHostingRepo;
 module.exports.shouldRunHostingSync = shouldRunHostingSync;
+module.exports.runGitAsync = runGitAsync;
