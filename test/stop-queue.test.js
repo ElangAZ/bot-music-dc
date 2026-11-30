@@ -5,6 +5,7 @@ const { createMusicManager } = require("../src/music-manager");
 const logs = [];
 const logger = { log: (...a) => logs.push(a.join(" ")), error: (...a) => logs.push(a.join(" ")) };
 const music = createMusicManager({ allowedHosts: [], logger });
+assert.equal(music.getQueue("guild-default").loopMode, "queue", "loop default harus mengulang antrean");
 const q = music.getQueue("guild-test", { autoplay: true, loopMode: "track" });
 
 // Simulasikan antrean berisi 3 lagu + lagu sedang diputar

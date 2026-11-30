@@ -42,7 +42,7 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 - `/queue`, `/nowplaying`, `/volume level:<0-100>`
 - `/profile [user]` — total waktu mendengarkan, jumlah lagu dimulai, dan lagu teratas di server ini. `mprofile [@user]` tersedia sebagai prefix.
 - `/autoplay aktif:<true|false>` — mengulang lagu terakhir ketika antrean habis.
-- `/loop mode:<off|track|queue>` — loop mati, satu lagu, atau seluruh antrean.
+- `/loop mode:<off|track|queue>` — loop mati, satu lagu, atau seluruh antrean. Default server baru: `queue`.
 - `/247 aktif:<true|false>` — menyimpan voice channel untuk dicoba sambungkan kembali saat bot restart.
 - `/spotify url:<link>` — putar playlist/album/track Spotify *(butuh `SPOTIFY_CLIENT_ID` & `SPOTIFY_CLIENT_SECRET` di `.env`)*.
 - Prefix chat: `mp`, `m`, `sp`, `ml`, `mpause`, `mresume`, `mskip`, `mn`, `mstop`, `mnp`, `mqueue`, `mq`, `mhelp`, `mh`.

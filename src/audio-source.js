@@ -27,6 +27,54 @@ function parseYouTubeDurationSeconds(duration = "") {
   return Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0);
 }
 
+function extractYouTubeText(value) {
+  if (typeof value === "string") return value;
+  return value?.simpleText || (value?.runs || []).map((run) => run.text || "").join("");
+}
+
+function parseClockDuration(duration = "") {
+  const parts = duration.split(":").map(Number);
+  if (parts.length < 2 || parts.length > 3 || parts.some((part) => !Number.isInteger(part) || part < 0)) return 0;
+  return parts.reduce((seconds, part) => seconds * 60 + part, 0);
+}
+
+async function getYouTubeVideoDetails(videoIds) {
+  const details = new Map();
+  if (!config.youtubeApiKey) return details;
+
+  const uniqueIds = [...new Set(videoIds.filter(Boolean))];
+  for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+    const ids = uniqueIds.slice(offset, offset + 50);
+    try {
+      const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+      url.searchParams.set("part", "snippet,contentDetails");
+      url.searchParams.set("id", ids.join(","));
+      url.searchParams.set("key", config.youtubeApiKey);
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) {
+        console.warn(`YouTube Data API playlist video metadata failed (HTTP ${response.status}).`);
+        continue;
+      }
+
+      const json = await response.json();
+      for (const item of json.items || []) {
+        if (!item.id || !item.snippet?.title) continue;
+        const seconds = parseYouTubeDurationSeconds(item.contentDetails?.duration);
+        const thumbnails = item.snippet.thumbnails || {};
+        details.set(item.id, {
+          title: item.snippet.title,
+          seconds,
+          durationFormatted: formatDuration(seconds),
+          thumbnail: thumbnails.maxres?.url || thumbnails.high?.url || thumbnails.medium?.url || thumbnails.default?.url || null
+        });
+      }
+    } catch (error) {
+      console.warn(`YouTube Data API playlist video metadata error: ${error.message}`);
+    }
+  }
+  return details;
+}
+
 async function getYouTubeVideoInfo(videoId) {
   if (config.youtubeApiKey) {
     try {
@@ -167,6 +215,38 @@ function walkYoutubeJson(node, cb) {
   for (const key of Object.keys(node)) walkYoutubeJson(node[key], cb);
 }
 
+function extractYouTubePlaylistPage(html) {
+  const initMatch = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+  if (!initMatch) return { title: "", videos: [] };
+
+  let data;
+  try {
+    data = JSON.parse(initMatch[1]);
+  } catch (error) {
+    console.warn(`YouTube playlist page metadata could not be parsed: ${error.message}`);
+    return { title: "", videos: [] };
+  }
+
+  const videos = new Map();
+  let title = "";
+  walkYoutubeJson(data, (node) => {
+    title ||= extractYouTubeText(node.playlistMetadataRenderer?.title)
+      || extractYouTubeText(node.playlistSidebarPrimaryInfoRenderer?.title)
+      || extractYouTubeText(node.playlistPanelRenderer?.title);
+
+    const renderer = node.playlistPanelVideoRenderer || node.playlistVideoRenderer;
+    if (!renderer?.videoId || videos.has(renderer.videoId)) return;
+    const thumbnails = renderer.thumbnail?.thumbnails || [];
+    videos.set(renderer.videoId, {
+      id: renderer.videoId,
+      title: extractYouTubeText(renderer.title),
+      duration: parseClockDuration(extractYouTubeText(renderer.lengthText)),
+      thumbnail: thumbnails[thumbnails.length - 1]?.url || null
+    });
+  });
+  return { title, videos: [...videos.values()] };
+}
+
 /**
  * Ambil isi playlist Mix (RD...) dari halaman watch + continuation internal YouTube.
  * Endpoint playlistItems API v3 mengembalikan daftar generik untuk Mix, jadi ini diprioritaskan.
@@ -199,8 +279,16 @@ async function resolveYouTubeMix(playlistId, requester, maxTracks = 100) {
       walkYoutubeJson(node, (n) => {
         const v = n.playlistPanelVideoRenderer || n.playlistVideoRenderer;
         if (v?.videoId) {
-          const title = (v.title?.runs || []).map((r) => r.text).join("") || v.title?.simpleText || "";
-          if (!seen.has(v.videoId)) seen.set(v.videoId, { id: v.videoId, title });
+          const thumbnails = v.thumbnail?.thumbnails || [];
+          const title = extractYouTubeText(v.title);
+          if (!seen.has(v.videoId)) {
+            seen.set(v.videoId, {
+              id: v.videoId,
+              title,
+              duration: parseClockDuration(extractYouTubeText(v.lengthText)),
+              thumbnail: thumbnails[thumbnails.length - 1]?.url || null
+            });
+          }
         }
         if (n.playlistPanelRenderer?.title) {
           const t = (n.playlistPanelRenderer.title.runs || []).map((r) => r.text).join("");
@@ -245,23 +333,31 @@ async function resolveYouTubeMix(playlistId, requester, maxTracks = 100) {
     const all = [...seen.values()];
     if (all.length === 0) return null;
     const limited = all.slice(0, maxTracks);
+    const details = await getYouTubeVideoDetails(limited.map((item) => item.id));
     const title = panelTitle || (await getYouTubePlaylistMeta(playlistId))?.title || "YouTube Mix";
     const playlistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
-    return limited.map((item, index) => ({
-      title: item.title || "YouTube Video",
-      source: "youtube",
-      url: `https://www.youtube.com/watch?v=${item.id}`,
-      duration: 0,
-      durationFormatted: "00:00",
-      thumbnail: `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-      requester,
-      isPlaylist: true,
-      playlistTitle: title,
-      playlistUrl,
-      playlistTotal: all.length,
-      playlistAdded: limited.length,
-      playlistIndex: index + 1
-    }));
+    return limited.map((item, index) => {
+      const metadata = details.get(item.id);
+      const trackTitle = item.title && item.title !== "YouTube Video"
+        ? item.title
+        : metadata?.title || item.title || "YouTube Video";
+      const duration = item.duration || metadata?.seconds || 0;
+      return {
+        title: trackTitle,
+        source: "youtube",
+        url: `https://www.youtube.com/watch?v=${item.id}`,
+        duration,
+        durationFormatted: formatDuration(duration),
+        thumbnail: metadata?.thumbnail || item.thumbnail || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
+        requester,
+        isPlaylist: true,
+        playlistTitle: title,
+        playlistUrl,
+        playlistTotal: all.length,
+        playlistAdded: limited.length,
+        playlistIndex: index + 1
+      };
+    });
   } catch (err) {
     console.warn("Resolve YouTube Mix gagal:", err.message);
     return null;
@@ -308,30 +404,33 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
         urlToFetch = base;
       }
 
-      if (allItems.length === 0) return null;
-
-      const limited = allItems.slice(0, maxTracks);
-      // Total = jumlah item asli dari pagination (lebih akurat daripada itemCount untuk Mix)
-      const total = allItems.length || playlistTotal || limited.length;
-      return limited.map((item, index) => {
-        const videoId = item.contentDetails?.videoId;
-        const title = item.snippet?.title || "YouTube Video";
-        return {
-          title,
-          source: "youtube",
-          url: `https://www.youtube.com/watch?v=${videoId}`,
-          duration: 0,
-          durationFormatted: "00:00",
-          thumbnail: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || null,
-          requester,
-          isPlaylist: true,
-          playlistTitle,
-          playlistUrl,
-          playlistTotal: total,
-          playlistAdded: limited.length,
-          playlistIndex: index + 1
-        };
-      });
+      if (allItems.length > 0) {
+        const limited = allItems.slice(0, maxTracks);
+        const details = await getYouTubeVideoDetails(limited.map((item) => item.contentDetails?.videoId));
+        // Total = jumlah item asli dari pagination (lebih akurat daripada itemCount untuk Mix)
+        const total = allItems.length || playlistTotal || limited.length;
+        return limited.map((item, index) => {
+          const videoId = item.contentDetails?.videoId;
+          const metadata = details.get(videoId);
+          const title = metadata?.title || item.snippet?.title || "YouTube Video";
+          const duration = metadata?.seconds || 0;
+          return {
+            title,
+            source: "youtube",
+            url: `https://www.youtube.com/watch?v=${videoId}`,
+            duration,
+            durationFormatted: formatDuration(duration),
+            thumbnail: metadata?.thumbnail || item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || null,
+            requester,
+            isPlaylist: true,
+            playlistTitle,
+            playlistUrl,
+            playlistTotal: total,
+            playlistAdded: limited.length,
+            playlistIndex: index + 1
+          };
+        });
+      }
     } catch (err) {
       console.warn("YouTube Data API playlist gagal:", err.message);
     }
@@ -346,24 +445,43 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
     const html = await res.text();
     if (html.includes("We can't find that playlist") || html.includes("playlist does not exist")) return null;
     const ids = [...new Set([...html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)].map((m) => m[1]))];
-    if (ids.length === 0) return null;
-    const limitedIds = ids.slice(0, maxTracks);
-    const total = playlistTotal || limitedIds.length;
-    return limitedIds.map((videoId, index) => ({
-      title: "YouTube Video",
-      source: "youtube",
-      url: `https://www.youtube.com/watch?v=${videoId}`,
-      duration: 0,
-      durationFormatted: "00:00",
-      thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      requester,
-      isPlaylist: true,
-      playlistTitle,
-      playlistUrl,
-      playlistTotal: total,
-      playlistAdded: limitedIds.length,
-      playlistIndex: index + 1
-    }));
+    const page = extractYouTubePlaylistPage(html);
+    const pageVideos = page.videos.slice();
+    const seenIds = new Set(pageVideos.map((video) => video.id));
+    for (const videoId of ids) {
+      if (!seenIds.has(videoId)) {
+        pageVideos.push({ id: videoId, title: "", duration: 0, thumbnail: null });
+        seenIds.add(videoId);
+      }
+    }
+    if (pageVideos.length === 0) return null;
+
+    const limited = pageVideos.slice(0, maxTracks);
+    const details = await getYouTubeVideoDetails(limited.map((video) => video.id));
+    const total = playlistTotal || pageVideos.length;
+    const resolvedPlaylistTitle = page.title || playlistTitle;
+    return limited.map((video, index) => {
+      const metadata = details.get(video.id);
+      const title = video.title && video.title !== "YouTube Video"
+        ? video.title
+        : metadata?.title || video.title || "YouTube Video";
+      const duration = video.duration || metadata?.seconds || 0;
+      return {
+        title,
+        source: "youtube",
+        url: `https://www.youtube.com/watch?v=${video.id}`,
+        duration,
+        durationFormatted: formatDuration(duration),
+        thumbnail: metadata?.thumbnail || video.thumbnail || `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`,
+        requester,
+        isPlaylist: true,
+        playlistTitle: resolvedPlaylistTitle,
+        playlistUrl,
+        playlistTotal: total,
+        playlistAdded: limited.length,
+        playlistIndex: index + 1
+      };
+    });
   } catch (err) {
     console.warn("YouTube playlist scrape gagal:", err.message);
   }

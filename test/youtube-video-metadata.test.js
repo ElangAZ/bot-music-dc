@@ -7,7 +7,7 @@ const originalFetch = global.fetch;
 process.env.DISCORD_TOKEN ||= "test-discord-token";
 process.env.YOUTUBE_API_KEY = "test-youtube-api-key";
 
-const { resolveTracks } = require("../src/audio-source");
+const { resolveTracks, resolveYouTubePlaylist } = require("../src/audio-source");
 
 test("resolves YouTube URL metadata through the Data API", async () => {
   const videoId = "abcdefghijk";
@@ -42,5 +42,50 @@ test("resolves YouTube URL metadata through the Data API", async () => {
     else process.env.DISCORD_TOKEN = originalDiscordToken;
     if (originalYoutubeApiKey === undefined) delete process.env.YOUTUBE_API_KEY;
     else process.env.YOUTUBE_API_KEY = originalYoutubeApiKey;
+  }
+});
+
+test("resolves playlist titles and durations from YouTube page metadata", async () => {
+  const videoId = "abcdefghijk";
+  const pageData = {
+    metadata: {
+      playlistMetadataRenderer: { title: "Playlist title from YouTube" }
+    },
+    contents: [{
+      playlistVideoRenderer: {
+        videoId,
+        title: { runs: [{ text: "Actual song title" }] },
+        lengthText: { simpleText: "4:21" },
+        thumbnail: { thumbnails: [{ url: "https://example.com/playlist-thumbnail.jpg" }] }
+      }
+    }]
+  };
+  const html = `<script>var ytInitialData = ${JSON.stringify(pageData)};</script>`;
+  global.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/youtube/v3/playlists" || url.pathname === "/youtube/v3/playlistItems") {
+      return { ok: false, status: 403, text: async () => "API unavailable" };
+    }
+    if (url.hostname === "www.youtube.com" && url.pathname === "/playlist") {
+      return { ok: true, text: async () => html };
+    }
+    if (url.pathname === "/youtube/v3/videos") {
+      return { ok: false, status: 403, text: async () => "API unavailable" };
+    }
+    throw new Error(`Unexpected request: ${url.href}`);
+  };
+
+  try {
+    const [track] = await resolveYouTubePlaylist(
+      "https://www.youtube.com/playlist?list=PLabcdefghijk",
+      "requester"
+    );
+    assert.equal(track.title, "Actual song title");
+    assert.equal(track.duration, 261);
+    assert.equal(track.durationFormatted, "04:21");
+    assert.equal(track.thumbnail, "https://example.com/playlist-thumbnail.jpg");
+    assert.equal(track.playlistTitle, "Playlist title from YouTube");
+  } finally {
+    global.fetch = originalFetch;
   }
 });

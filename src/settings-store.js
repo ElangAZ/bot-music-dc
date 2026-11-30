@@ -25,7 +25,7 @@ function createSettingsStore(dataDir) {
         stayInVoice: false,
         voiceChannelId: null,
         autoplay: false,
-        loopMode: "off",
+        loopMode: "queue",
         volume: 50
       };
     },

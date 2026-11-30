@@ -88,7 +88,7 @@ function createMusicManager({
       skipCurrent: false,
       stopRequested: false,
       autoplay: Boolean(defaults.autoplay),
-      loopMode: defaults.loopMode || "off",
+      loopMode: defaults.loopMode || "queue",
       volume: defaults.volume ?? 50,
       playedUrls: new Set()
     };
