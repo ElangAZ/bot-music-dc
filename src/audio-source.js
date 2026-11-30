@@ -21,6 +21,42 @@ function formatDuration(seconds) {
   return `${remMins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
 }
 
+function parseYouTubeDurationSeconds(duration = "") {
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(duration);
+  if (!match) return 0;
+  return Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0);
+}
+
+async function getYouTubeVideoInfo(videoId) {
+  if (config.youtubeApiKey) {
+    try {
+      const response = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(config.youtubeApiKey)}`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (!response.ok) {
+        console.warn(`YouTube Data API metadata failed (${response.status}); falling back to yt-search.`);
+      } else {
+        const item = (await response.json()).items?.[0];
+        if (item?.snippet?.title) {
+          const seconds = parseYouTubeDurationSeconds(item.contentDetails?.duration);
+          const thumbnails = item.snippet.thumbnails || {};
+          return {
+            title: item.snippet.title,
+            seconds,
+            timestamp: formatDuration(seconds),
+            thumbnail: thumbnails.maxres?.url || thumbnails.high?.url || thumbnails.medium?.url || thumbnails.default?.url
+          };
+        }
+        console.warn("YouTube Data API returned no video metadata; falling back to yt-search.");
+      }
+    } catch (error) {
+      console.warn(`YouTube Data API metadata error; falling back to yt-search: ${error.message}`);
+    }
+  }
+  return ytSearch({ videoId });
+}
+
 /**
  * Ekstraksi video ID dari berbagai format URL YouTube
  */
@@ -597,7 +633,7 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
   const ytVideoId = extractYouTubeId(trimmed);
   if (ytVideoId) {
     try {
-      const videoInfo = await ytSearch({ videoId: ytVideoId });
+      const videoInfo = await getYouTubeVideoInfo(ytVideoId);
       if (videoInfo && videoInfo.title) {
         const sec = videoInfo.seconds || 0;
         return [{
