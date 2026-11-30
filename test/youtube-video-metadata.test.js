@@ -153,3 +153,39 @@ test("resolves playlist video metadata through the Data API", async () => {
     global.fetch = originalFetch;
   }
 });
+
+test("keeps playlist tracks playable when video metadata is unavailable", async () => {
+  const playlistId = "PLabcdefghijk";
+  const videoId = "abcdefghijk";
+  const pageData = {
+    metadata: {
+      playlistMetadataRenderer: { title: "Uploads playlist" }
+    }
+  };
+  const html = `<script>var ytInitialData = ${JSON.stringify(pageData)};</script><div>"videoId":"${videoId}"</div>`;
+  global.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/youtube/v3/playlists" || url.pathname === "/youtube/v3/videos") {
+      return { ok: false, status: 403, text: async () => "API unavailable" };
+    }
+    if (url.pathname === "/youtube/v3/playlistItems") {
+      return { ok: false, status: 403, text: async () => "API unavailable" };
+    }
+    if (url.hostname === "www.youtube.com" && url.pathname === "/playlist") {
+      return { ok: true, text: async () => html };
+    }
+    throw new Error(`Unexpected request: ${url.href}`);
+  };
+
+  try {
+    const tracks = await resolveYouTubePlaylist(
+      `https://www.youtube.com/playlist?list=${playlistId}`,
+      "requester"
+    );
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].url, `https://www.youtube.com/watch?v=${videoId}`);
+    assert.equal(tracks[0].isPlaylist, true);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

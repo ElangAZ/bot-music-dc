@@ -73,35 +73,6 @@ async function getYouTubeVideoDetails(videoIds, fallbackDetails = new Map()) {
     }
   }
 
-  const missingIds = uniqueIds.filter((id) => {
-    const metadata = details.get(id);
-    return !metadata?.title || metadata.title === "YouTube Video" || !metadata.seconds;
-  });
-  let nextIndex = 0;
-  const workerCount = Math.min(4, missingIds.length);
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < missingIds.length) {
-      const videoId = missingIds[nextIndex];
-      nextIndex += 1;
-      try {
-        const video = await ytSearch({ videoId });
-        if (!video?.title) {
-          console.warn(`YouTube search returned no metadata for playlist video ${videoId}.`);
-          continue;
-        }
-        const previous = details.get(videoId);
-        const seconds = Number(video.seconds) || parseClockDuration(video.timestamp || "") || previous?.seconds || 0;
-        details.set(videoId, {
-          title: previous?.title && previous.title !== "YouTube Video" ? previous.title : video.title,
-          seconds,
-          durationFormatted: video.timestamp || formatDuration(seconds),
-          thumbnail: video.thumbnail || video.image || previous?.thumbnail || null
-        });
-      } catch (error) {
-        console.warn(`YouTube search metadata failed for playlist video ${videoId}: ${error.message}`);
-      }
-    }
-  }));
   return details;
 }
 
