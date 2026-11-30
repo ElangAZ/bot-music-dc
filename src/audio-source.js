@@ -38,40 +38,70 @@ function parseClockDuration(duration = "") {
   return parts.reduce((seconds, part) => seconds * 60 + part, 0);
 }
 
-async function getYouTubeVideoDetails(videoIds) {
-  const details = new Map();
-  if (!config.youtubeApiKey) return details;
-
+async function getYouTubeVideoDetails(videoIds, fallbackDetails = new Map()) {
+  const details = new Map(fallbackDetails);
   const uniqueIds = [...new Set(videoIds.filter(Boolean))];
-  for (let offset = 0; offset < uniqueIds.length; offset += 50) {
-    const ids = uniqueIds.slice(offset, offset + 50);
-    try {
-      const url = new URL("https://www.googleapis.com/youtube/v3/videos");
-      url.searchParams.set("part", "snippet,contentDetails");
-      url.searchParams.set("id", ids.join(","));
-      url.searchParams.set("key", config.youtubeApiKey);
-      const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-      if (!response.ok) {
-        console.warn(`YouTube Data API playlist video metadata failed (HTTP ${response.status}).`);
-        continue;
-      }
+  if (config.youtubeApiKey) {
+    for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+      const ids = uniqueIds.slice(offset, offset + 50);
+      try {
+        const url = new URL("https://www.googleapis.com/youtube/v3/videos");
+        url.searchParams.set("part", "snippet,contentDetails");
+        url.searchParams.set("id", ids.join(","));
+        url.searchParams.set("key", config.youtubeApiKey);
+        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (!response.ok) {
+          console.warn(`YouTube Data API playlist video metadata failed (HTTP ${response.status}).`);
+          continue;
+        }
 
-      const json = await response.json();
-      for (const item of json.items || []) {
-        if (!item.id || !item.snippet?.title) continue;
-        const seconds = parseYouTubeDurationSeconds(item.contentDetails?.duration);
-        const thumbnails = item.snippet.thumbnails || {};
-        details.set(item.id, {
-          title: item.snippet.title,
-          seconds,
-          durationFormatted: formatDuration(seconds),
-          thumbnail: thumbnails.maxres?.url || thumbnails.high?.url || thumbnails.medium?.url || thumbnails.default?.url || null
-        });
+        const json = await response.json();
+        for (const item of json.items || []) {
+          if (!item.id || !item.snippet?.title) continue;
+          const seconds = parseYouTubeDurationSeconds(item.contentDetails?.duration);
+          const thumbnails = item.snippet.thumbnails || {};
+          details.set(item.id, {
+            title: item.snippet.title,
+            seconds,
+            durationFormatted: formatDuration(seconds),
+            thumbnail: thumbnails.maxres?.url || thumbnails.high?.url || thumbnails.medium?.url || thumbnails.default?.url || null
+          });
+        }
+      } catch (error) {
+        console.warn(`YouTube Data API playlist video metadata error: ${error.message}`);
       }
-    } catch (error) {
-      console.warn(`YouTube Data API playlist video metadata error: ${error.message}`);
     }
   }
+
+  const missingIds = uniqueIds.filter((id) => {
+    const metadata = details.get(id);
+    return !metadata?.title || metadata.title === "YouTube Video" || !metadata.seconds;
+  });
+  let nextIndex = 0;
+  const workerCount = Math.min(4, missingIds.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < missingIds.length) {
+      const videoId = missingIds[nextIndex];
+      nextIndex += 1;
+      try {
+        const video = await ytSearch({ videoId });
+        if (!video?.title) {
+          console.warn(`YouTube search returned no metadata for playlist video ${videoId}.`);
+          continue;
+        }
+        const previous = details.get(videoId);
+        const seconds = Number(video.seconds) || parseClockDuration(video.timestamp || "") || previous?.seconds || 0;
+        details.set(videoId, {
+          title: previous?.title && previous.title !== "YouTube Video" ? previous.title : video.title,
+          seconds,
+          durationFormatted: video.timestamp || formatDuration(seconds),
+          thumbnail: video.thumbnail || video.image || previous?.thumbnail || null
+        });
+      } catch (error) {
+        console.warn(`YouTube search metadata failed for playlist video ${videoId}: ${error.message}`);
+      }
+    }
+  }));
   return details;
 }
 
@@ -333,7 +363,12 @@ async function resolveYouTubeMix(playlistId, requester, maxTracks = 100) {
     const all = [...seen.values()];
     if (all.length === 0) return null;
     const limited = all.slice(0, maxTracks);
-    const details = await getYouTubeVideoDetails(limited.map((item) => item.id));
+    const fallbackDetails = new Map(limited.map((item) => [item.id, {
+      title: item.title,
+      seconds: item.duration,
+      thumbnail: item.thumbnail
+    }]));
+    const details = await getYouTubeVideoDetails(limited.map((item) => item.id), fallbackDetails);
     const title = panelTitle || (await getYouTubePlaylistMeta(playlistId))?.title || "YouTube Mix";
     const playlistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
     return limited.map((item, index) => {
@@ -406,7 +441,14 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
 
       if (allItems.length > 0) {
         const limited = allItems.slice(0, maxTracks);
-        const details = await getYouTubeVideoDetails(limited.map((item) => item.contentDetails?.videoId));
+        const fallbackDetails = new Map(limited
+          .filter((item) => item.contentDetails?.videoId)
+          .map((item) => [item.contentDetails.videoId, {
+            title: item.snippet?.title,
+            seconds: 0,
+            thumbnail: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || null
+          }]));
+        const details = await getYouTubeVideoDetails(limited.map((item) => item.contentDetails?.videoId), fallbackDetails);
         // Total = jumlah item asli dari pagination (lebih akurat daripada itemCount untuk Mix)
         const total = allItems.length || playlistTotal || limited.length;
         return limited.map((item, index) => {
@@ -457,7 +499,12 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
     if (pageVideos.length === 0) return null;
 
     const limited = pageVideos.slice(0, maxTracks);
-    const details = await getYouTubeVideoDetails(limited.map((video) => video.id));
+    const fallbackDetails = new Map(limited.map((video) => [video.id, {
+      title: video.title,
+      seconds: video.duration,
+      thumbnail: video.thumbnail
+    }]));
+    const details = await getYouTubeVideoDetails(limited.map((video) => video.id), fallbackDetails);
     const total = playlistTotal || pageVideos.length;
     const resolvedPlaylistTitle = page.title || playlistTitle;
     return limited.map((video, index) => {

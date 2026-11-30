@@ -89,3 +89,67 @@ test("resolves playlist titles and durations from YouTube page metadata", async 
     global.fetch = originalFetch;
   }
 });
+
+test("resolves playlist video metadata through the Data API", async () => {
+  const playlistId = "PLabcdefghijk";
+  const videoId = "abcdefghijk";
+  global.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/youtube/v3/playlists") {
+      return {
+        ok: true,
+        json: async () => ({
+          items: [{
+            snippet: { title: "Uploads playlist" },
+            contentDetails: { itemCount: 1 }
+          }]
+        })
+      };
+    }
+    if (url.pathname === "/youtube/v3/playlistItems") {
+      return {
+        ok: true,
+        json: async () => ({
+          items: [{
+            contentDetails: { videoId },
+            snippet: {
+              title: "YouTube Video",
+              thumbnails: { medium: { url: "https://example.com/fallback-thumbnail.jpg" } }
+            }
+          }]
+        })
+      };
+    }
+    if (url.pathname === "/youtube/v3/videos") {
+      assert.equal(url.searchParams.get("id"), videoId);
+      return {
+        ok: true,
+        json: async () => ({
+          items: [{
+            id: videoId,
+            snippet: {
+              title: "Correct video title",
+              thumbnails: { high: { url: "https://example.com/video-thumbnail.jpg" } }
+            },
+            contentDetails: { duration: "PT2M22S" }
+          }]
+        })
+      };
+    }
+    throw new Error(`Unexpected request: ${url.href}`);
+  };
+
+  try {
+    const [track] = await resolveYouTubePlaylist(
+      `https://www.youtube.com/playlist?list=${playlistId}`,
+      "requester"
+    );
+    assert.equal(track.title, "Correct video title");
+    assert.equal(track.duration, 142);
+    assert.equal(track.durationFormatted, "02:22");
+    assert.equal(track.thumbnail, "https://example.com/video-thumbnail.jpg");
+    assert.equal(track.playlistTitle, "Uploads playlist");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
