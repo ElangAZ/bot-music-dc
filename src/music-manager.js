@@ -182,6 +182,7 @@ function createMusicManager({
       const ffmpegArgs = [
         "-hide_banner",
         "-loglevel", "error",
+        "-threads", "1",
         "-i", "pipe:0",
         "-vn",
         "-f", "s16le",

@@ -886,7 +886,7 @@ async function openAudioStream(track, allowedHosts = []) {
     const stream = await ytdl.download(ytVideo.url, {
       filter: { hasAudio: true, hasVideo: false },
       quality: "highestaudio",
-      highWaterMark: 1 << 25
+      highWaterMark: 1 << 23
     });
     return { stream, type: "arbitrary" };
   }
@@ -896,7 +896,7 @@ async function openAudioStream(track, allowedHosts = []) {
     const stream = await ytdl.download(track.url, {
       filter: { hasAudio: true, hasVideo: false },
       quality: "highestaudio",
-      highWaterMark: 1 << 25
+      highWaterMark: 1 << 23
     });
     return { stream, type: "arbitrary" };
   }
