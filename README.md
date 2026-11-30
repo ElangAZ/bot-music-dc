@@ -103,7 +103,7 @@ Restart policy `unless-stopped` akan menjalankan ulang container setelah proses/
 
 ### Hosting dengan Startup Command terkunci
 
-Kalau panel hosting tidak mengizinkan mengubah Startup Command, bot tetap menyinkronkan sendiri dari GitHub saat start dan memeriksa branch `main` setiap 60 detik. Push baru akan diambil lalu bot restart otomatis. Pastikan environment `SERVER_MEMORY` tersedia (Torchlite menyediakannya), `git` terpasang, dan `src/index.js` tetap menjadi main file. Sinkronisasi mengarahkan `origin` ke repo GitHub ini dan mengganti file kode lokal dengan branch `main`; file `.env` dan data tetap tersimpan karena dikecualikan Git.
+Kalau panel hosting tidak mengizinkan mengubah Startup Command, bot tetap menyinkronkan sendiri dari GitHub saat start dan memeriksa branch `main` setiap 60 detik. Push baru akan diambil lalu bot restart otomatis. Pastikan environment `SERVER_MEMORY` atau `AUTO_UPDATE=1` tersedia, `git` terpasang, dan entrypoint menjalankan `src/index.js`. Sinkronisasi mengarahkan `origin` ke repo GitHub ini dan mengganti file kode lokal dengan branch `main`; file `.env` dan data tetap tersimpan karena dikecualikan Git.
 
 Pastikan repo hosting sudah pernah clone dari `https://github.com/ElangAZ/bot-music-dc.git` atau folder di-reinstall kosong agar clone awal memakai repo yang benar.
 

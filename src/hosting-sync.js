@@ -7,8 +7,8 @@ const SYNC_INTERVAL_MS = 60_000;
 const RESTART_EXIT_CODE = 75;
 
 function shouldRunHostingSync(env = process.env) {
-  // Torchlite menyetel SERVER_MEMORY. Flag mencegah loop setelah restart internal.
-  return Boolean(env.SERVER_MEMORY) && env[SYNC_FLAG] !== "1";
+  const isHosting = Boolean(env.SERVER_MEMORY) || env.AUTO_UPDATE === "1";
+  return isHosting && env[SYNC_FLAG] !== "1";
 }
 
 function runGit(root, args) {
@@ -55,7 +55,8 @@ function startHostingSyncWatcher(root, entry) {
  * Ambil kode terbaru saat startup dan pantau GitHub selama bot berjalan.
  */
 function syncHostingRepo() {
-  if (!process.env.SERVER_MEMORY) return false;
+  const isHosting = Boolean(process.env.SERVER_MEMORY) || process.env.AUTO_UPDATE === "1";
+  if (!isHosting) return false;
 
   const root = path.resolve(__dirname, "..");
   const entry = path.join(root, "src", "index.js");
