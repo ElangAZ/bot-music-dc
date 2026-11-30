@@ -4,7 +4,7 @@ Bot musik Discord berbasis Node.js dengan antrean terpisah per server, kontrol s
 
 ## Batasan sumber audio
 
-Bot ini hanya menerima **URL HTTPS stream audio langsung** dari hostname yang Anda masukkan sendiri ke `ALLOWED_AUDIO_HOSTS`. Sumber dan konten harus memang mengizinkan pemutaran ulang melalui Discord. URL halaman Spotify, YouTube, TikTok, atau SoundCloud bukan stream audio langsung; bot ini tidak mengambil audio dari halaman-halaman tersebut atau melewati proteksi platform. Spotify dapat menyediakan metadata lewat API resminya, tetapi integrasi metadata belum diaktifkan dalam versi ini.
+URL stream audio langsung hanya diterima dari hostname HTTPS yang Anda masukkan ke `ALLOWED_AUDIO_HOSTS`. Link YouTube dan Spotify diproses melalui dukungan khusus bot, bukan sebagai stream langsung; playlist YouTube memerlukan `YOUTUBE_API_KEY` agar seluruh daftar dapat dibaca dengan andal. Gunakan hanya sumber dan konten yang memang mengizinkan pemutaran ulang; bot tidak melewati proteksi platform.
 
 ## Persiapan
 
@@ -81,10 +81,21 @@ Untuk putar playlist YouTube (`mp <link playlist>` atau `/play <link playlist>`)
    ```
 
 5. Restart bot. Setelah itu:
-   - `mp https://www.youtube.com/playlist?list=xxxxxx` → putar seluruh playlist (maks 100 lagu)
-   - `/play https://www.youtube.com/playlist?list=xxxxxx` → sama, via slash command
+   - Salin link playlist dari YouTube, lalu kirim `mp <link playlist>` atau buka `/play` dan tempel link pada opsi `query`.
 
 > Tanpa `YOUTUBE_API_KEY`, bot masih bisa scrape beberapa playlist, tapi karena YouTube memuat daftar video secara lazy-load, hasil scrape sering kosong. API key adalah cara yang andal.
+
+#### Cara menambahkan playlist
+
+1. Salin link playlist YouTube, bukan link satu video. Bentuk linknya seperti:
+   `https://www.youtube.com/playlist?list=ID_PLAYLIST_KAMU`
+2. Di server Discord, jalankan `/play` lalu tempel link ke opsi `query`, atau salin command ini dan ganti ID playlist:
+
+   ```text
+   mp https://www.youtube.com/playlist?list=ID_PLAYLIST_KAMU
+   ```
+
+Bot menambahkan maksimal 100 lagu dari playlist ke antrean. Untuk membaca daftar video dengan andal, pastikan `YOUTUBE_API_KEY` sudah diatur di hosting.
 
 Pengguna harus berada di voice channel yang sama untuk memakai kontrol pemutaran. Antrean dibatasi 100 lagu per server.
 

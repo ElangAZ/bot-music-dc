@@ -286,14 +286,14 @@ function createHelpEmbed() {
           "• `mprofile [@user]` — Lihat profil dan statistik musik",
           "• `mqueue` / `mq` — Tampilkan antrean lagu",
           "• `sp <link Spotify>` — Putar playlist/album/track Spotify *(contoh: `sp https://open.spotify.com/playlist/xxxxxx`)*",
-          "• `mp <link YouTube playlist>` — Putar seluruh playlist YouTube *(contoh: `mp https://www.youtube.com/playlist?list=xxxxxx`)*",
+          "• `mp <link playlist YouTube>` — Tambahkan lagu-lagu playlist ke antrean",
           "• `mhelp` / `mh` — Menampilkan bantuan ini"
         ].join("\n")
       },
       {
         name: "🎮 Slash Commands (Gunakan `/`):",
         value: [
-          "• `/play <query>` — Putar lagu",
+          "• `/play <query>` — Putar lagu atau playlist YouTube",
           "• `/search <query>` — Cari lagu dan pilih pilihan",
           "• `/spotify <url>` — Putar playlist/album/track Spotify",
           "• `/queue` & `/nowplaying` — Status antrean & lagu saat ini",
@@ -307,6 +307,16 @@ function createHelpEmbed() {
           "• `/autoplay <aktif:true/false>` — Autoplay rekomendasi genre",
           "• `/loop <off|track|queue>` — Mode pengulangan",
           "• `/help` — Bantuan"
+        ].join("\n")
+      },
+      {
+        name: "📃 Tutorial: putar playlist YouTube",
+        value: [
+          "1. Salin link playlist YouTube (bukan link satu video).",
+          "2. Jalankan `/play`, lalu tempel link ke opsi `query`.",
+          "   Atau salin command prefix ini dan ganti ID playlist:",
+          "`mp https://www.youtube.com/playlist?list=ID_PLAYLIST_KAMU`",
+          "Maksimal 100 lagu per playlist. Agar semua video terbaca, pastikan `YOUTUBE_API_KEY` sudah diatur di hosting."
         ].join("\n")
       }
     )
