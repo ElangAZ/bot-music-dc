@@ -1,9 +1,10 @@
 const path = require("node:path");
-const { spawn, spawnSync } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 
 const REPO_URL = "https://github.com/ElangAZ/bot-music-dc.git";
 const SYNC_FLAG = "MILLEA_GIT_SYNCED";
 const SYNC_INTERVAL_MS = 60_000;
+const RESTART_EXIT_CODE = 75;
 
 function shouldRunHostingSync(env = process.env) {
   // Torchlite menyetel SERVER_MEMORY. Flag mencegah loop setelah restart internal.
@@ -25,22 +26,6 @@ function runGit(root, args) {
   return (result.stdout || "").trim();
 }
 
-function restartWithCurrentCode(root, entry) {
-  const child = spawn(process.execPath, [entry, ...process.argv.slice(2)], {
-    cwd: root,
-    env: { ...process.env, [SYNC_FLAG]: "1" },
-    stdio: "inherit",
-    detached: true
-  });
-  child.once("error", (error) => {
-    console.error(`[hosting-sync] Gagal restart dengan kode terbaru: ${error.message}`);
-  });
-  child.once("spawn", () => {
-    child.unref();
-    process.exit(0);
-  });
-}
-
 function startHostingSyncWatcher(root, entry) {
   let syncInProgress = false;
 
@@ -57,7 +42,7 @@ function startHostingSyncWatcher(root, entry) {
       runGit(root, ["checkout", "-B", "main", "origin/main"]);
       runGit(root, ["reset", "--hard", "origin/main"]);
       console.log(`[hosting-sync] Commit baru tersedia (${remoteCommit.slice(0, 7)}), restart bot...`);
-      restartWithCurrentCode(root, entry);
+      process.exit(RESTART_EXIT_CODE);
     } catch (error) {
       console.warn(`[hosting-sync] Pemeriksaan update gagal: ${error.message}`);
     } finally {
@@ -93,13 +78,19 @@ function syncHostingRepo() {
 
     const commit = runGit(root, ["rev-parse", "--short", "HEAD"]);
     console.log(`[hosting-sync] Sinkronisasi startup selesai di commit ${commit}, restart bot...`);
-    const child = spawnSync(process.execPath, [entry, ...process.argv.slice(2)], {
-      cwd: root,
-      env: { ...process.env, [SYNC_FLAG]: "1" },
-      stdio: "inherit"
-    });
-    if (child.error) throw child.error;
-    process.exit(child.status ?? 0);
+    while (true) {
+      const child = spawnSync(process.execPath, [entry, ...process.argv.slice(2)], {
+        cwd: root,
+        env: { ...process.env, [SYNC_FLAG]: "1" },
+        stdio: "inherit"
+      });
+      if (child.error) throw child.error;
+      if (child.status === RESTART_EXIT_CODE) {
+        console.log("[hosting-sync] Menjalankan ulang bot dengan commit terbaru...");
+        continue;
+      }
+      process.exit(child.status ?? 0);
+    }
   } catch (error) {
     console.warn(`[hosting-sync] Auto-sync dilewati: ${error.message}`);
     return false;
