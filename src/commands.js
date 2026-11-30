@@ -32,6 +32,13 @@ const commands = [
   new SlashCommandBuilder().setName("queue").setDescription("Tampilkan lagu yang sedang diputar dan antrean"),
   new SlashCommandBuilder().setName("nowplaying").setDescription("Tampilkan kartu pemutar saat ini"),
   new SlashCommandBuilder()
+    .setName("profile")
+    .setDescription("Tampilkan statistik musik pengguna di server ini")
+    .addUserOption((option) => option
+      .setName("user")
+      .setDescription("Pengguna yang ingin dilihat profil musiknya")
+      .setRequired(false)),
+  new SlashCommandBuilder()
     .setName("lyrics")
     .setDescription("Tampilkan lirik lagu")
     .addStringOption((option) => option

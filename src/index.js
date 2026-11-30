@@ -12,6 +12,7 @@ const {
   EmbedBuilder,
   Events,
   GatewayIntentBits,
+  MessageFlags,
   PermissionFlagsBits
 } = require("discord.js");
 const {
@@ -22,14 +23,18 @@ const {
 } = require("@discordjs/voice");
 const { commands } = require("./commands");
 const { createMusicManager } = require("./music-manager");
+const { createMusicCardUpdater } = require("./music-card-updater");
+const { createMusicProfileStore } = require("./music-profile-store");
 const { createSettingsStore } = require("./settings-store");
 const { readConfig } = require("./config");
 const { resolveTracks, fetchLyrics, searchTracks, formatDuration } = require("./audio-source");
 
 const config = readConfig();
 const settings = createSettingsStore(config.dataDir);
+const musicProfiles = createMusicProfileStore(config.dataDir);
 const logger = console;
 const music = createMusicManager({ allowedHosts: config.allowedAudioHosts, logger });
+const updateMusicCard = createMusicCardUpdater(logger);
 
 const client = new Client({
   intents: [
@@ -59,23 +64,95 @@ function getIndonesianTime() {
   }).format(new Date());
 }
 
+function formatListeningTime(seconds) {
+  const totalMinutes = Math.floor(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0 && minutes === 0) return "kurang dari 1 menit";
+  return `${hours} jam ${String(minutes).padStart(2, "0")} menit`;
+}
+
+function createMusicProfileEmbed(user, guildId) {
+  const profile = musicProfiles.getProfile(guildId, user.id);
+  const topTracks = profile.tracks.slice(0, 5);
+  const trackList = topTracks.length
+    ? topTracks.map((track, index) =>
+      `**${index + 1}. ${track.title}** — ${formatListeningTime(track.listeningSeconds)} (${track.playCount}x)`
+    ).join("\n")
+    : "Belum ada lagu yang tercatat.";
+
+  return new EmbedBuilder()
+    .setColor(0x5865F2)
+    .setAuthor({ name: `Profil Musik • ${user.globalName || user.username}` })
+    .setThumbnail(user.displayAvatarURL({ size: 256 }))
+    .addFields(
+      { name: "Total waktu mendengarkan", value: formatListeningTime(profile.listeningSeconds), inline: true },
+      { name: "Lagu dimulai", value: String(profile.playCount), inline: true },
+      { name: "Lagu teratas", value: trackList }
+    )
+    .setFooter({ text: "Statistik per server • waktu dihitung saat lagu benar-benar diputar" });
+}
+
+function formatQueueAddedMessage(tracks, count = tracks.length) {
+  const firstTrack = tracks[0];
+  if (count === 1 && firstTrack) {
+    return `✅ **${firstTrack.title}** ditambahkan ke antrean.`;
+  }
+  if (firstTrack?.isPlaylist) {
+    return `✅ **${count} lagu** dari playlist **${firstTrack.playlistTitle || "YouTube Playlist"}** ditambahkan ke antrean.`;
+  }
+  return `✅ **${count} lagu** ditambahkan ke antrean.`;
+}
+
+function deleteQueueNoticeLater(message, afterDelete) {
+  if (!message?.delete) return;
+  setTimeout(async () => {
+    try {
+      await message.delete();
+      await afterDelete?.();
+    } catch (error) {
+      if (error.code !== 10008) logger.error("Gagal menghapus notifikasi antrean:", error);
+    }
+  }, 10000);
+}
+
+music.events.on("trackStart", ({ guildId, track }) => {
+  if (!track.requesterId) return;
+  try {
+    musicProfiles.recordPlay(guildId, track.requesterId, track);
+  } catch (error) {
+    logger.error(`[${guildId}] Gagal menyimpan statistik lagu:`, error);
+  }
+});
+
+music.events.on("playbackSegment", ({ guildId, track, seconds }) => {
+  if (!track.requesterId) return;
+  try {
+    musicProfiles.recordListeningTime(guildId, track.requesterId, track, seconds);
+  } catch (error) {
+    logger.error(`[${guildId}] Gagal menyimpan waktu mendengarkan:`, error);
+  }
+});
+
 /**
  * Kontrol Tombol: Pause dan Resume TERPISAH
  */
 function createControlRows(queue) {
   const isPaused = queue?.player?.state?.status === "paused";
-
-  const row1 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("ada_pause")
-      .setLabel("Pause")
-      .setEmoji("⏸️")
-      .setStyle(isPaused ? ButtonStyle.Secondary : ButtonStyle.Primary),
-    new ButtonBuilder()
+  const playbackButton = isPaused
+    ? new ButtonBuilder()
       .setCustomId("ada_resume")
       .setLabel("Resume")
       .setEmoji("▶️")
-      .setStyle(isPaused ? ButtonStyle.Success : ButtonStyle.Secondary),
+      .setStyle(ButtonStyle.Success)
+    : new ButtonBuilder()
+      .setCustomId("ada_pause")
+      .setLabel("Pause")
+      .setEmoji("⏸️")
+      .setStyle(ButtonStyle.Primary);
+
+  const row1 = new ActionRowBuilder().addComponents(
+    playbackButton,
     new ButtonBuilder().setCustomId("ada_skip").setLabel("Skip").setEmoji("⏭️").setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId("ada_stop").setLabel("Stop").setEmoji("⏹️").setStyle(ButtonStyle.Danger)
   );
@@ -205,6 +282,7 @@ function createHelpEmbed() {
           "• `mskip` / `mn` — Lewati lagu (hanya peminta lagu)",
           "• `mstop` — Hentikan musik & keluar",
           "• `mnp` — Tampilkan kartu musik lagu saat ini",
+          "• `mprofile [@user]` — Lihat profil dan statistik musik",
           "• `mqueue` / `mq` — Tampilkan antrean lagu",
           "• `sp <link Spotify>` — Putar playlist/album/track Spotify *(contoh: `sp https://open.spotify.com/playlist/xxxxxx`)*",
           "• `mp <link YouTube playlist>` — Putar seluruh playlist YouTube *(contoh: `mp https://www.youtube.com/playlist?list=xxxxxx`)*",
@@ -218,6 +296,7 @@ function createHelpEmbed() {
           "• `/search <query>` — Cari lagu dan pilih pilihan",
           "• `/spotify <url>` — Putar playlist/album/track Spotify",
           "• `/queue` & `/nowplaying` — Status antrean & lagu saat ini",
+          "• `/profile [user]` — Statistik musik per server",
           "• `/remove <nomor>` — Hapus lagu tertentu dari antrean",
           "• `/lyrics [judul]` — Tampilkan lirik",
           "• `/pause` & `/resume` — Jeda / Lanjut",
@@ -249,11 +328,14 @@ function startProgressUpdater(guildId, queue) {
       return;
     }
     try {
+      const generation = queue.cardGeneration;
       const updatedEmbed = createMusicCard("Now playing", queue.current, queue, cardMessage.guild);
-      await cardMessage.edit({ embeds: [updatedEmbed], components: createControlRows(queue) });
-    } catch {
-      clearInterval(interval);
-      progressIntervals.delete(guildId);
+      const updated = await updateMusicCard(queue, { embeds: [updatedEmbed], components: createControlRows(queue) }, generation);
+      if (!updated && queue.cardGeneration === generation && progressIntervals.get(guildId) === interval) {
+        stopProgressUpdater(guildId);
+      }
+    } catch (error) {
+      logger.error(`[${guildId}] Gagal memperbarui progress musik:`, error);
     }
   }, 8000);
 
@@ -265,6 +347,55 @@ function stopProgressUpdater(guildId) {
     clearInterval(progressIntervals.get(guildId));
     progressIntervals.delete(guildId);
   }
+}
+
+function stopMusic(guildId, status = "⏹️ Musik dihentikan dan antrean dikosongkan.") {
+  stopProgressUpdater(guildId);
+  const queue = music.queues.get(guildId);
+  if (queue) {
+    const generation = (queue.cardGeneration || 0) + 1;
+    queue.cardGeneration = generation;
+    if (queue.cardMessage || queue.textChannel) {
+      void updateMusicCard(queue, { content: status, embeds: [], components: [] }, generation);
+    }
+  }
+  return music.stop(guildId);
+}
+
+function skipMusic(guildId, queue) {
+  stopProgressUpdater(guildId);
+  if (!music.skip(guildId)) return false;
+  if (!queue.current && queue.tracks.length === 0) {
+    const generation = (queue.cardGeneration || 0) + 1;
+    queue.cardGeneration = generation;
+    if (queue.cardMessage || queue.textChannel) {
+      void updateMusicCard(queue, {
+        content: queue.autoplay
+          ? "⏭️ Lagu dilewati. Menyiapkan lagu berikutnya..."
+          : "⏭️ Lagu dilewati. Tidak ada lagu berikutnya.",
+        embeds: [],
+        components: []
+      }, generation);
+    }
+  }
+  return true;
+}
+
+async function movePlayerCardToBottom(queue) {
+  const track = queue.current;
+  if (!track || !queue.textChannel) return false;
+  const generation = queue.cardGeneration || 0;
+  const embed = createMusicCard("Now playing", track, queue, queue.textChannel.guild);
+  const updated = await updateMusicCard(
+    queue,
+    { embeds: [embed], components: createControlRows(queue) },
+    generation,
+    { replace: true }
+  );
+  if (updated && queue.current === track && queue.player?.state?.status === "playing") {
+    startProgressUpdater(queue.guildId, queue);
+  }
+  return updated;
 }
 
 // Event otomatis saat lagu mulai diputar
@@ -290,20 +421,10 @@ music.events.on("trackStart", async ({ guildId, queue, track }) => {
     const embed = createMusicCard("Now playing", track, queue);
     const payload = { embeds: [embed], components: createControlRows(queue) };
 
-    // Pakai SATU pesan kartu yang di-edit, jangan kirim kartu baru tiap lagu
-    if (queue.cardMessage) {
-      try {
-        await queue.cardMessage.edit(payload);
-      } catch {
-        queue.cardMessage = null;
-      }
-    }
-    if (!queue.cardMessage) {
-      queue.cardMessage = await queue.textChannel.send(payload);
-    }
+    const updated = await updateMusicCard(queue, payload, cardGeneration, { replace: true });
 
     // Event lama yang selesai belakangan tidak boleh menimpa kartu lagu yang lebih baru
-    if (queue.cardGeneration !== cardGeneration) return;
+    if (!updated || queue.cardGeneration !== cardGeneration || queue.current !== track) return;
 
     startProgressUpdater(guildId, queue);
   } catch (err) {
@@ -334,8 +455,7 @@ async function connectToVoice(guild, channel, inviterMember = null) {
         ]);
       } catch {
         // Benar-benar terputus / di-disconnect
-        stopProgressUpdater(guild.id);
-        music.stop(guild.id);
+        stopMusic(guild.id, "⏹️ Koneksi voice terputus, musik dihentikan.");
       }
     });
 
@@ -378,7 +498,7 @@ function canControlInVoice(member, queue) {
 }
 
 async function replyError(interaction, message) {
-  const payload = { content: message, ephemeral: true };
+  const payload = { content: message, flags: MessageFlags.Ephemeral };
   if (interaction.deferred || interaction.replied) return interaction.followUp(payload);
   return interaction.reply(payload);
 }
@@ -391,7 +511,7 @@ async function handleButton(interaction) {
     try {
       await interaction.message.delete();
     } catch {
-      await interaction.reply({ content: "Lirik ditutup.", ephemeral: true });
+      await interaction.reply({ content: "Lirik ditutup.", flags: MessageFlags.Ephemeral });
     }
     return;
   }
@@ -414,9 +534,9 @@ async function handleButton(interaction) {
       if (!queue.player.pause()) return replyError(interaction, "Tidak ada musik yang sedang diputar.");
       if (queue.cardMessage) {
         const embed = createMusicCard("Paused", queue.current, queue, interaction.guild);
-        queue.cardMessage.edit({ embeds: [embed], components: createControlRows(queue) }).catch(() => {});
+        void updateMusicCard(queue, { embeds: [embed], components: createControlRows(queue) }, queue.cardGeneration);
       }
-      return interaction.reply({ content: "⏸️ Musik dijeda.", ephemeral: true });
+      return interaction.reply({ content: "⏸️ Musik dijeda.", flags: MessageFlags.Ephemeral });
     }
 
     case "ada_resume": {
@@ -429,9 +549,9 @@ async function handleButton(interaction) {
       if (!queue.player.unpause()) return replyError(interaction, "Gagal melanjutkan musik.");
       if (queue.cardMessage) {
         const embed = createMusicCard("Now playing", queue.current, queue, interaction.guild);
-        queue.cardMessage.edit({ embeds: [embed], components: createControlRows(queue) }).catch(() => {});
+        void updateMusicCard(queue, { embeds: [embed], components: createControlRows(queue) }, queue.cardGeneration);
       }
-      return interaction.reply({ content: "▶️ Musik dilanjutkan.", ephemeral: true });
+      return interaction.reply({ content: "▶️ Musik dilanjutkan.", flags: MessageFlags.Ephemeral });
     }
 
     case "ada_skip": {
@@ -440,19 +560,17 @@ async function handleButton(interaction) {
       if (currentTrack.requesterId && currentTrack.requesterId !== userId && !isAdmin) {
         return replyError(interaction, `⚠️ Hanya yang menambahkan lagu ini (<@${currentTrack.requesterId}>) yang dapat melewati lagunya.`);
       }
-      stopProgressUpdater(guildId);
-      if (!music.skip(guildId)) return replyError(interaction, "Gagal melewati lagu.");
-      return interaction.reply({ content: "⏭️ Lagu dilewati.", ephemeral: true });
+      if (!skipMusic(guildId, queue)) return replyError(interaction, "Gagal melewati lagu.");
+      return interaction.deferUpdate();
     }
 
     case "ada_stop": {
-      stopProgressUpdater(guildId);
-      music.stop(guildId);
-      return interaction.reply({ content: "⏹️ Musik dihentikan dan antrean dikosongkan.", ephemeral: true });
+      stopMusic(guildId);
+      return interaction.deferUpdate();
     }
 
     case "ada_like": {
-      return interaction.reply({ content: `🤍 Kamu menyukai lagu **${queue.current?.title || "ini"}**!`, ephemeral: true });
+      return interaction.reply({ content: `🤍 Kamu menyukai lagu **${queue.current?.title || "ini"}**!`, flags: MessageFlags.Ephemeral });
     }
 
     case "ada_autoplay_toggle": {
@@ -461,13 +579,13 @@ async function handleButton(interaction) {
       settings.update(guildId, { autoplay: nextState });
       return interaction.reply({
         content: nextState ? "🔄 **AutoPlay aktif**: Lagu rekomendasi genre serupa akan diputar otomatis." : "🔄 **AutoPlay nonaktif**.",
-        ephemeral: true
+        flags: MessageFlags.Ephemeral
       });
     }
 
     case "ada_lyrics_btn": {
       if (!queue.current) return replyError(interaction, "Tidak ada lagu yang sedang diputar.");
-      await interaction.deferReply({ ephemeral: false });
+      await interaction.deferReply();
       const lirikData = await fetchLyrics(queue.current.title, queue.current.artist);
       if (!lirikData) {
         return interaction.editReply(`Maaf, lirik untuk **${queue.current.title}** tidak ditemukan.`);
@@ -500,12 +618,12 @@ async function handleSelectMenu(interaction) {
   const track = searchCache.get(searchId);
 
   if (!track) {
-    return interaction.reply({ content: "Pilihan sudah kadaluarsa. Silakan cari kembali.", ephemeral: true });
+    return interaction.reply({ content: "Pilihan sudah kadaluarsa. Silakan cari kembali.", flags: MessageFlags.Ephemeral });
   }
 
   const voiceChannel = interaction.member?.voice?.channel;
   if (!voiceChannel) {
-    return interaction.reply({ content: "⚠️ Masuk ke voice channel terlebih dahulu.", ephemeral: true });
+    return interaction.reply({ content: "⚠️ Masuk ke voice channel terlebih dahulu.", flags: MessageFlags.Ephemeral });
   }
 
   // Jawab interaksi langsung dengan menghapus pesan menu pilihan secara bersih (tanpa error timeout)
@@ -544,10 +662,11 @@ async function handleSelectMenu(interaction) {
   music.addTrack(guildId, track, getDefaults(guildId));
 
   if (!isFirst) {
-    const card = createMusicCard("Added to queue", track, queue, interaction.guild);
-    interaction.channel.send({ embeds: [card], components: createControlRows(queue) }).then((msg) => {
-      setTimeout(() => msg.delete().catch(() => {}), 15000);
-    }).catch(() => {});
+    interaction.channel.send(formatQueueAddedMessage([track])).then((message) => {
+      deleteQueueNoticeLater(message, () => movePlayerCardToBottom(queue));
+    }).catch((error) => {
+      logger.error(`[${guildId}] Gagal mengirim notifikasi antrean:`, error);
+    });
   }
 }
 
@@ -596,12 +715,8 @@ async function executePlay(query, member, guild, channel, textChannel, sendReply
       music.addTrack(guildId, track, getDefaults(guildId));
 
       if (!isFirst) {
-        const card = createMusicCard("Added to queue", track, queue, guild);
-        const replyMsg = await sendReply({ embeds: [card], components: createControlRows(queue) });
-        // Hapus notif 'Added to queue' setelah 15 detik agar chat bersih
-        if (replyMsg?.delete) {
-          setTimeout(() => replyMsg.delete().catch(() => {}), 15000);
-        }
+        const replyMsg = await sendReply(formatQueueAddedMessage([track]));
+        deleteQueueNoticeLater(replyMsg, () => movePlayerCardToBottom(queue));
         return replyMsg;
       } else {
         const loadingText = track.isPlaylist
@@ -616,35 +731,8 @@ async function executePlay(query, member, guild, channel, textChannel, sendReply
       }
     } else {
       const { count } = music.addTracks(guildId, tracks, getDefaults(guildId));
-      const first = tracks[0];
-      const isPlaylist = Boolean(first?.isPlaylist);
-      const playlistLabel = isPlaylist
-        ? (first.playlistUrl
-            ? `[${first.playlistTitle || "YouTube Playlist"}](${first.playlistUrl})`
-            : `**${first.playlistTitle || "YouTube Playlist"}**`)
-        : null;
-      const embed = new EmbedBuilder()
-        .setColor(0x5865F2)
-        .setAuthor({
-          name: isPlaylist ? "Playlist YouTube" : "Playlist Added",
-          iconURL: client.user.displayAvatarURL()
-        })
-        .setTitle(isPlaylist
-          ? `Menambahkan ${count} lagu dari playlist`
-          : `Menambahkan ${count} lagu ke antrean`)
-        .setDescription([
-          `🎵 Diminta oleh: <@${requesterId}>`,
-          isPlaylist
-            ? `📃 Playlist: ${playlistLabel}\n💿 Total lagu di playlist: **${first.playlistTotal || count}**\n➕ Ditambahkan ke antrean: **${count}** lagu`
-            : null,
-          `Antrean saat ini: **${queue.tracks.length} lagu**`
-        ].filter(Boolean).join("\n"))
-        .setFooter({ text: `Volume: ${queue.volume}% — Millea • ${getIndonesianTime()} WIB` });
-
-      const replyMsg = await sendReply({ embeds: [embed], components: createControlRows(queue) });
-      if (replyMsg?.delete) {
-        setTimeout(() => replyMsg.delete().catch(() => {}), 15000);
-      }
+      const replyMsg = await sendReply(formatQueueAddedMessage(tracks, count));
+      deleteQueueNoticeLater(replyMsg, () => movePlayerCardToBottom(queue));
       return replyMsg;
     }
   } catch (error) {
@@ -702,6 +790,11 @@ async function handleCommand(interaction) {
   const userId = interaction.user.id;
   const isAdmin = interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild);
 
+  if (command === "profile") {
+    const user = interaction.options.getUser("user") || interaction.user;
+    return interaction.reply({ embeds: [createMusicProfileEmbed(user, guildId)] });
+  }
+
   if (command === "play") {
     await interaction.deferReply();
     const query = interaction.options.getString("query");
@@ -731,13 +824,13 @@ async function handleCommand(interaction) {
     const pos = interaction.options.getInteger("nomor", true);
     const removed = music.removeTrack(guildId, pos - 1);
     if (!removed) {
-      return interaction.reply({ content: `⚠️ Tidak ada lagu pada nomor urut **${pos}**. Cek nomor dengan \`/queue\`.`, ephemeral: true });
+      return interaction.reply({ content: `⚠️ Tidak ada lagu pada nomor urut **${pos}**. Cek nomor dengan \`/queue\`.`, flags: MessageFlags.Ephemeral });
     }
     return interaction.reply({ content: `🗑️ Berhasil menghapus lagu ke-${pos}: **${removed.title}** dari antrean.` });
   }
 
   if (command === "lyrics") {
-    await interaction.deferReply({ ephemeral: false });
+    await interaction.deferReply();
     const targetTitle = interaction.options.getString("judul") || queue.current?.title;
     if (!targetTitle) {
       return interaction.editReply("Tidak ada lagu yang sedang diputar. Gunakan `/lyrics <judul lagu>` untuk mencari.");
@@ -789,14 +882,12 @@ async function handleCommand(interaction) {
       if (currentTrack.requesterId && currentTrack.requesterId !== userId && !isAdmin) {
         return replyError(interaction, `⚠️ Hanya yang menambahkan lagu ini (<@${currentTrack.requesterId}>) yang dapat melewati (skip) lagunya.`);
       }
-      stopProgressUpdater(guildId);
-      if (!music.skip(guildId)) return replyError(interaction, "Tidak ada lagu untuk dilewati.");
-      return interaction.reply("⏭️ Lagu dilewati.");
+      if (!skipMusic(guildId, queue)) return replyError(interaction, "Tidak ada lagu untuk dilewati.");
+      return interaction.reply({ content: "⏭️ Lagu dilewati.", flags: MessageFlags.Ephemeral });
     }
     case "stop": {
-      stopProgressUpdater(guildId);
-      music.stop(guildId);
-      return interaction.reply("⏹️ Musik dihentikan dan antrean dikosongkan.");
+      stopMusic(guildId);
+      return interaction.reply({ content: "⏹️ Musik dihentikan dan antrean dikosongkan.", flags: MessageFlags.Ephemeral });
     }
     case "queue": {
       const current = queue.current
@@ -809,15 +900,15 @@ async function handleCommand(interaction) {
           .setColor(0x5865F2)
           .setTitle("Antrean Millea")
           .setDescription([current, "", ...tracks, more].filter(Boolean).join("\n"))],
-        ephemeral: true
+        flags: MessageFlags.Ephemeral
       });
     }
     case "nowplaying":
       if (!queue.current) return replyError(interaction, "Tidak ada lagu yang sedang diputar.");
-      return interaction.reply({
-        embeds: [createMusicCard("Now playing", queue.current, queue, interaction.guild)],
-        components: createControlRows(queue)
-      });
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      return interaction.editReply(await movePlayerCardToBottom(queue)
+        ? "Kartu pemutar dipindahkan ke pesan terbaru."
+        : "Gagal memindahkan kartu pemutar.");
     case "volume": {
       const volume = interaction.options.getInteger("level", true);
       music.setVolume(guildId, volume, getDefaults(guildId));
@@ -854,7 +945,7 @@ async function handleCommand(interaction) {
       return interaction.reply("Mode 24/7 dimatikan.");
     }
     case "help": {
-      return interaction.reply({ embeds: [createHelpEmbed()], ephemeral: false });
+      return interaction.reply({ embeds: [createHelpEmbed()] });
     }
     default:
       return;
@@ -869,6 +960,11 @@ client.on(Events.MessageCreate, async (message) => {
   const lower = content.toLowerCase();
   const userId = message.author.id;
   const isAdmin = message.member?.permissions?.has(PermissionFlagsBits.ManageGuild);
+
+  if (lower === "mprofile" || lower.startsWith("mprofile ")) {
+    const user = message.mentions.users.first() || message.author;
+    return message.reply({ embeds: [createMusicProfileEmbed(user, message.guild.id)] });
+  }
 
   // mp / mplay
   if (lower.startsWith("mp ") || lower.startsWith("mplay ") || lower === "mp") {
@@ -960,9 +1056,8 @@ client.on(Events.MessageCreate, async (message) => {
     if (!canControlInVoice(message.member, queue)) {
       return message.reply("Masuk ke voice channel bot terlebih dahulu.");
     }
-    stopProgressUpdater(message.guild.id);
-    music.stop(message.guild.id);
-    return message.reply("⏹️ Musik dihentikan dan antrean dikosongkan.");
+    stopMusic(message.guild.id);
+    return;
   }
 
   // mskip
@@ -976,9 +1071,8 @@ client.on(Events.MessageCreate, async (message) => {
     if (currentTrack.requesterId && currentTrack.requesterId !== userId && !isAdmin) {
       return message.reply(`⚠️ Hanya yang menambahkan lagu ini (<@${currentTrack.requesterId}>) yang dapat melewati (skip) lagunya.`);
     }
-    stopProgressUpdater(message.guild.id);
-    if (!music.skip(message.guild.id)) return message.reply("Tidak ada lagu untuk dilewati.");
-    return message.reply("⏭️ Lagu dilewati.");
+    if (!skipMusic(message.guild.id, queue)) return message.reply("Tidak ada lagu untuk dilewati.");
+    return;
   }
 
   // mpause
@@ -1007,10 +1101,9 @@ client.on(Events.MessageCreate, async (message) => {
   if (lower === "mnp" || lower === "mnowplaying") {
     const queue = music.getQueue(message.guild.id, getDefaults(message.guild.id));
     if (!queue.current) return message.reply("Tidak ada lagu yang sedang diputar.");
-    return message.reply({
-      embeds: [createMusicCard("Now playing", queue.current, queue, message.guild)],
-      components: createControlRows(queue)
-    });
+    queue.textChannel = message.channel;
+    await movePlayerCardToBottom(queue);
+    return;
   }
 
   // mqueue

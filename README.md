@@ -40,6 +40,7 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 - `/play url:<URL>` — tambah stream langsung ke antrean.
 - `/pause`, `/resume`, `/skip`, `/stop`
 - `/queue`, `/nowplaying`, `/volume level:<0-100>`
+- `/profile [user]` — total waktu mendengarkan, jumlah lagu dimulai, dan lagu teratas di server ini. `mprofile [@user]` tersedia sebagai prefix.
 - `/autoplay aktif:<true|false>` — mengulang lagu terakhir ketika antrean habis.
 - `/loop mode:<off|track|queue>` — loop mati, satu lagu, atau seluruh antrean.
 - `/247 aktif:<true|false>` — menyimpan voice channel untuk dicoba sambungkan kembali saat bot restart.
@@ -86,6 +87,8 @@ Untuk putar playlist YouTube (`mp <link playlist>` atau `/play <link playlist>`)
 > Tanpa `YOUTUBE_API_KEY`, bot masih bisa scrape beberapa playlist, tapi karena YouTube memuat daftar video secara lazy-load, hasil scrape sering kosong. API key adalah cara yang andal.
 
 Pengguna harus berada di voice channel yang sama untuk memakai kontrol pemutaran. Antrean dibatasi 100 lagu per server.
+
+Statistik profil disimpan di `data/music-profiles.json`, dipisahkan per server dan pengguna, dan mulai dihitung setelah fitur aktif. Waktu mendengarkan hanya bertambah saat audio benar-benar diputar (waktu jeda tidak dihitung) dan dikreditkan kepada pengguna yang meminta lagu.
 
 ## Hosting 24/7 dengan Docker
 

@@ -38,7 +38,11 @@ function getFfmpegBinary() {
 const ffmpegExecutable = getFfmpegBinary();
 const MAX_QUEUE_SIZE = 100;
 
-function createMusicManager({ allowedHosts, logger }) {
+function createMusicManager({
+  allowedHosts,
+  logger,
+  getAutoplayRecommendation: recommendAutoplay = getAutoplayRecommendation
+}) {
   const queues = new Map();
   const events = new EventEmitter();
 
@@ -49,8 +53,21 @@ function createMusicManager({ allowedHosts, logger }) {
     const player = createAudioPlayer({
       behaviors: { noSubscriber: NoSubscriberBehavior.Play }
     });
+    let playingSegment = null;
     player.on("stateChange", (oldState, newState) => {
       logger.log(`[${guildId}] AudioPlayer state: ${oldState.status} -> ${newState.status}`);
+      if (newState.status === AudioPlayerStatus.Playing && oldState.status !== AudioPlayerStatus.Playing) {
+        playingSegment = { track: queue.current, startedAt: Date.now() };
+      } else if (oldState.status === AudioPlayerStatus.Playing && newState.status !== AudioPlayerStatus.Playing) {
+        if (playingSegment?.track?.requesterId) {
+          events.emit("playbackSegment", {
+            guildId,
+            track: playingSegment.track,
+            seconds: (Date.now() - playingSegment.startedAt) / 1000
+          });
+        }
+        playingSegment = null;
+      }
     });
     queue = {
       guildId,
@@ -93,35 +110,7 @@ function createMusicManager({ allowedHosts, logger }) {
       const skipped = queue.skipCurrent;
       queue.skipCurrent = false;
 
-      if (previous) {
-        queue.lastTrack = previous;
-        if (previous.url) queue.playedUrls.add(previous.url);
-        if (previous.title) queue.playedUrls.add(previous.title.toLowerCase());
-
-        // Jika bukan di-skip dan mode loop aktif
-        if (!skipped && queue.loopMode === "track") {
-          queue.tracks.unshift(previous);
-        } else if (!skipped && queue.loopMode === "queue") {
-          queue.tracks.push(previous);
-        } else if (!skipped && queue.autoplay && queue.tracks.length === 0) {
-          // Gunakan preloadedAutoplay instan tanpa delay 0 detik!
-          if (queue.preloadedAutoplay) {
-            queue.tracks.push(queue.preloadedAutoplay);
-            queue.preloadedAutoplay = null;
-          } else {
-            try {
-              const nextTrack = await getAutoplayRecommendation(previous, queue.playedUrls);
-              if (nextTrack) {
-                queue.tracks.push(nextTrack);
-              }
-            } catch (err) {
-              logger.error(`[${guildId}] Autoplay failed:`, err);
-            }
-          }
-        }
-      }
-
-      void playNext(guildId, queue);
+      await advanceAfterTrack(guildId, queue, previous, skipped);
     });
 
     player.on("error", (error) => {
@@ -143,6 +132,34 @@ function createMusicManager({ allowedHosts, logger }) {
       // ignore
     }
     queue.process = null;
+  }
+
+  async function advanceAfterTrack(guildId, queue, previous, skipped) {
+    if (previous) {
+      queue.lastTrack = previous;
+      if (previous.url) queue.playedUrls.add(previous.url);
+      if (previous.title) queue.playedUrls.add(previous.title.toLowerCase());
+
+      if (!skipped && queue.loopMode === "track") {
+        queue.tracks.unshift(previous);
+      } else if (!skipped && queue.loopMode === "queue") {
+        queue.tracks.push(previous);
+      } else if (queue.autoplay && queue.tracks.length === 0) {
+        if (queue.preloadedAutoplay) {
+          queue.tracks.push(queue.preloadedAutoplay);
+          queue.preloadedAutoplay = null;
+        } else {
+          try {
+            const nextTrack = await recommendAutoplay(previous, queue.playedUrls);
+            if (nextTrack) queue.tracks.push(nextTrack);
+          } catch (err) {
+            logger.error(`[${guildId}] Autoplay failed:`, err);
+          }
+        }
+      }
+    }
+
+    void playNext(guildId, queue);
   }
 
   async function playNext(guildId, queue) {
@@ -222,7 +239,7 @@ function createMusicManager({ allowedHosts, logger }) {
 
       // Pre-fetch lagu Autoplay berikutnya di latar belakang (Background) agar transisi 0 delay
       if (queue.autoplay && queue.tracks.length === 0) {
-        getAutoplayRecommendation(track, queue.playedUrls)
+        recommendAutoplay(track, queue.playedUrls)
           .then((pre) => {
             if (pre && generation === queue.generation) {
               queue.preloadedAutoplay = pre;
@@ -284,10 +301,11 @@ function createMusicManager({ allowedHosts, logger }) {
     queue.generation += 1;
     stopProcess(queue);
     if (queue.player.state.status === AudioPlayerStatus.Idle) {
+      const previous = queue.current;
       queue.current = null;
       queue.currentResource = null;
       queue.skipCurrent = false;
-      void playNext(guildId, queue);
+      void advanceAfterTrack(guildId, queue, previous, true);
       return true;
     }
     queue.player.stop(true);
