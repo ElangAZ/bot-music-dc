@@ -370,6 +370,65 @@ function extractSpotifyEmbedMetadata(html) {
   };
 }
 
+function extractSpotifyEmbedCollectionTracks(html, url, requester) {
+  const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!match) return [];
+
+  const root = JSON.parse(match[1]);
+  const entity = root.props?.pageProps?.state?.data?.entity;
+  if (!["playlist", "album"].includes(entity?.type) || !Array.isArray(entity.trackList)) return [];
+
+  const urlMatch = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
+  const collectionType = urlMatch?.[1]?.toLowerCase() || entity.type;
+  const collectionId = urlMatch?.[2] || entity.id;
+  const playlistTitle = entity.name || entity.title || (collectionType === "album" ? "Spotify Album" : "Spotify Playlist");
+  const playlistUrl = collectionId
+    ? `https://open.spotify.com/${collectionType}/${collectionId}`
+    : url;
+  const entries = entity.trackList
+    .filter((entry) => entry?.entityType === "track" && entry.isPlayable !== false && entry.title)
+    .slice(0, 100);
+  const total = entity.trackList.filter((entry) => entry?.entityType === "track").length;
+  const added = entries.length;
+
+  return entries.map((entry, index) => {
+    const trackId = entry.uri?.match(/^spotify:track:([a-zA-Z0-9]+)$/)?.[1];
+    const artist = entry.subtitle || "";
+    const duration = Math.floor((Number(entry.duration) || 0) / 1000);
+    return {
+      title: artist ? `${artist} - ${entry.title}` : entry.title,
+      trackName: entry.title,
+      query: `${artist ? `${artist} ` : ""}${entry.title} official audio`,
+      artist,
+      source: "spotify",
+      url: trackId ? `https://open.spotify.com/track/${trackId}` : playlistUrl,
+      duration,
+      durationFormatted: formatDuration(duration),
+      thumbnail: null,
+      requester,
+      isPlaylist: true,
+      playlistTitle,
+      playlistUrl,
+      playlistIndex: index + 1,
+      playlistTotal: total,
+      playlistAdded: added
+    };
+  });
+}
+
+async function getSpotifyEmbedCollectionTracks(url, requester) {
+  const match = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
+  if (!match) return [];
+
+  const response = await fetch(`https://open.spotify.com/embed/${match[1].toLowerCase()}/${match[2]}`, {
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!response.ok) {
+    throw new Error(`Spotify embed playlist metadata gagal (${response.status}).`);
+  }
+  return extractSpotifyEmbedCollectionTracks(await response.text(), url, requester);
+}
+
 async function getSpotifyEmbedMetadata(url) {
   const match = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?track\/([a-zA-Z0-9]+)/i);
   if (!match) return null;
@@ -821,7 +880,7 @@ async function resolveSpotify(url, requester) {
         });
         if (!plRes.ok) {
           console.warn(`Spotify playlist HTTP ${plRes.status}`);
-          return null;
+          throw new Error(`Spotify playlist HTTP ${plRes.status}`);
         }
         const pl = await plRes.json();
         const out = (pl.tracks?.items || []).filter((i) => i.track?.id).slice(0, 100).map((item) => {
@@ -851,7 +910,10 @@ async function resolveSpotify(url, requester) {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(8000)
         });
-        if (!alRes.ok) return null;
+        if (!alRes.ok) {
+          console.warn(`Spotify album HTTP ${alRes.status}`);
+          throw new Error(`Spotify album HTTP ${alRes.status}`);
+        }
         const al = await alRes.json();
         const out = (al.tracks?.items || []).filter((t) => t.id).map((t) => {
           const title = t.name || "Spotify Track";
@@ -879,7 +941,10 @@ async function resolveSpotify(url, requester) {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(8000)
         });
-        if (!trRes.ok) return null;
+        if (!trRes.ok) {
+          console.warn(`Spotify track HTTP ${trRes.status}`);
+          throw new Error(`Spotify track HTTP ${trRes.status}`);
+        }
         const tr = await trRes.json();
         const title = tr.name || "Spotify Track";
         const artist = (tr.artists || []).map((a) => a.name).join(" & ") || "Unknown";
@@ -901,6 +966,17 @@ async function resolveSpotify(url, requester) {
     } catch (err) {
       console.warn("Spotify Web API gagal, coba oEmbed:", err.message);
     }
+  }
+
+  const collectionMatch = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album)\//i);
+  if (collectionMatch) {
+    try {
+      const tracks = await getSpotifyEmbedCollectionTracks(url, requester);
+      if (tracks.length > 0) return tracks;
+    } catch (error) {
+      console.warn("Spotify embed collection metadata gagal:", error.message);
+    }
+    return null;
   }
 
   // Fallback: oEmbed (hanya track, tanpa credentials juga bisa)
@@ -1383,6 +1459,8 @@ module.exports = {
   fetchLyrics,
   searchTracks,
   getSpotifyAccessToken,
+  extractSpotifyEmbedCollectionTracks,
+  getSpotifyEmbedCollectionTracks,
   extractSpotifyEmbedMetadata,
   getSpotifyEmbedMetadata,
   getSpotifyYouTubeMatch,
