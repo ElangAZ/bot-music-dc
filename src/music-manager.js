@@ -8,6 +8,7 @@ const {
 const { EventEmitter } = require("node:events");
 const { spawn, execSync } = require("node:child_process");
 const fs = require("node:fs");
+const { PassThrough } = require("node:stream");
 const staticFfmpeg = require("ffmpeg-static");
 const { openAudioStream, getAutoplayRecommendation } = require("./audio-source");
 
@@ -38,6 +39,8 @@ function getFfmpegBinary() {
 const ffmpegExecutable = getFfmpegBinary();
 const MAX_QUEUE_SIZE = 100;
 const OPUS_BITRATE = 64_000;
+// Two seconds of 48 kHz, stereo, 16-bit PCM.
+const PCM_BUFFER_HIGH_WATER_MARK = 48_000 * 4 * 2;
 
 function createMusicManager({
   allowedHosts,
@@ -85,6 +88,7 @@ function createMusicManager({
       preloadedAutoplay: null,
       currentResource: null,
       process: null,
+      pcmBuffer: null,
       generation: 0,
       skipCurrent: false,
       stopRequested: false,
@@ -124,6 +128,8 @@ function createMusicManager({
   }
 
   function stopProcess(queue) {
+    queue.pcmBuffer?.destroy();
+    queue.pcmBuffer = null;
     if (!queue.process) return;
     try {
       queue.process.stdin?.destroy();
@@ -197,6 +203,9 @@ function createMusicManager({
         stdio: [audio.inputUrl ? "ignore" : "pipe", "pipe", "pipe"]
       });
       queue.process = process;
+      const pcmBuffer = new PassThrough({ highWaterMark: PCM_BUFFER_HIGH_WATER_MARK });
+      queue.pcmBuffer = pcmBuffer;
+      process.stdout.pipe(pcmBuffer);
 
       let stderr = "";
       process.stderr.setEncoding("utf8");
@@ -231,7 +240,7 @@ function createMusicManager({
         audio.stream.pipe(process.stdin);
       }
 
-      const resource = createAudioResource(process.stdout, {
+      const resource = createAudioResource(pcmBuffer, {
         inputType: StreamType.Raw,
         inlineVolume: true
       });
