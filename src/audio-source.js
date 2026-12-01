@@ -355,6 +355,69 @@ async function searchDeezer(query) {
 let spotifyAccessToken = null;
 let spotifyTokenExpiresAt = 0;
 
+function getSpotifyYouTubeMatch(videos, track) {
+  const normalizeTokens = (value) => String(value || "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token && ![
+      "official", "audio", "video", "lyrics", "lyric", "visualizer", "topic",
+      "vevo", "hd", "4k"
+    ].includes(token));
+  const artistTokens = normalizeTokens(track.artist);
+  const trackName = track.trackName || (
+    track.artist && track.title.startsWith(`${track.artist} - `)
+      ? track.title.slice(track.artist.length + 3)
+      : track.title
+  );
+  const titleTokens = [...new Set(normalizeTokens(trackName))];
+  if (titleTokens.length === 0) return null;
+
+  const variantTokens = new Set([
+    "cover", "live", "remix", "remixed", "sped", "slowed", "nightcore",
+    "karaoke", "instrumental", "bootleg"
+  ]);
+  let best = null;
+  for (const video of videos || []) {
+    const videoTitleTokens = normalizeTokens(video.title);
+    const candidateTokens = new Set([
+      ...videoTitleTokens,
+      ...normalizeTokens(video.author?.name || video.author)
+    ]);
+    const titleMatches = titleTokens.filter((token) => candidateTokens.has(token)).length;
+    const titleCoverage = titleMatches / titleTokens.length;
+    const artistMatches = artistTokens.filter((token) => candidateTokens.has(token)).length;
+    const artistCoverage = artistTokens.length ? artistMatches / artistTokens.length : 0;
+    const seconds = Number(video.seconds) || 0;
+    const durationDifference = track.duration && seconds
+      ? Math.abs(track.duration - seconds)
+      : null;
+    const durationScore = durationDifference === null
+      ? 0
+      : Math.max(0, 1 - durationDifference / Math.max(12, track.duration * 0.25));
+    const hasUnexpectedVersion = [...variantTokens].some((token) =>
+      videoTitleTokens.includes(token) && !titleTokens.includes(token)
+    );
+
+    if (titleCoverage < 0.6) continue;
+    if (
+      artistTokens.length > 0 &&
+      artistCoverage < 0.34 &&
+      !(titleCoverage >= 0.9 && durationDifference !== null && durationDifference <= 8)
+    ) continue;
+
+    const score = titleCoverage * 0.6 + artistCoverage * 0.3 + durationScore * 0.1 -
+      (hasUnexpectedVersion ? 0.25 : 0);
+    if (!best || score > best.score) best = { video, score };
+  }
+
+  return best && best.score >= 0.58 ? best.video : null;
+}
+
 async function getSpotifyAccessToken() {
   if (spotifyAccessToken && Date.now() < spotifyTokenExpiresAt) {
     return spotifyAccessToken;
@@ -740,6 +803,7 @@ async function resolveSpotify(url, requester) {
           const sec = Math.floor((t.duration_ms || 0) / 1000);
           return {
             title: `${artist} - ${title}`,
+            trackName: title,
             query: `${artist} ${title} official audio`,
             artist,
             artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
@@ -767,6 +831,7 @@ async function resolveSpotify(url, requester) {
           const sec = Math.floor((t.duration_ms || 0) / 1000);
           return {
             title: `${artist} - ${title}`,
+            trackName: title,
             query: `${artist} ${title} official audio`,
             artist,
             artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
@@ -793,6 +858,7 @@ async function resolveSpotify(url, requester) {
         const sec = Math.floor((tr.duration_ms || 0) / 1000);
         return [{
           title: `${artist} - ${title}`,
+          trackName: title,
           query: `${artist} ${title} official audio`,
           artist,
           artistId: (tr.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
@@ -823,6 +889,7 @@ async function resolveSpotify(url, requester) {
       const thumbnail = data.thumbnail_url || deezerTrack?.album?.cover_big || null;
       return [{
         title,
+        trackName: deezerTrack?.title || rawTitle,
         query: `${title} official audio`,
         artist: deezerTrack?.artist?.name || "",
         artistId: deezerTrack?.artist?.id || null,
@@ -1201,7 +1268,12 @@ async function openAudioStream(track, allowedHosts = []) {
     if (!searchResults || !searchResults.videos || searchResults.videos.length === 0) {
       throw new Error(`Tidak dapat menemukan stream audio untuk "${track.title}".`);
     }
-    const ytVideo = searchResults.videos[0];
+    const ytVideo = track.source === "spotify"
+      ? getSpotifyYouTubeMatch(searchResults.videos, track)
+      : searchResults.videos[0];
+    if (!ytVideo) {
+      throw new Error(`Tidak menemukan hasil YouTube yang cocok dengan lagu Spotify "${track.title}".`);
+    }
     track.actualYtUrl = ytVideo.url;
     if (!track.thumbnail) track.thumbnail = ytVideo.thumbnail || ytVideo.image;
     if (!track.duration || track.duration === 0) {
@@ -1277,6 +1349,7 @@ module.exports = {
   fetchLyrics,
   searchTracks,
   getSpotifyAccessToken,
+  getSpotifyYouTubeMatch,
   resolveSpotify,
   resolveYouTubePlaylist,
   extractYouTubePlaylistId,
