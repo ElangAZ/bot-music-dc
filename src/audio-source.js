@@ -900,28 +900,23 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
 }
 
 /**
- * Autoplay Cerdas Berbasis Deezer & Spotify Radio (Super Cepat ~0.5 detik & Satu Genre):
- * Menggunakan Deezer Artist Radio / Smart Recommendations yang berganti instan dan variatif
+ * Rekomendasi memakai radio artis jika metadata artis tersedia, lalu video YouTube terkait.
  */
-async function getAutoplayRecommendation(lastTrack, playedUrls = new Set()) {
+async function getAutoplayRecommendation(lastTrack, playedUrls = new Set(), {
+  searchArtist = searchDeezer,
+  getRelated = (url) => ytdl.getRelated(url)
+} = {}) {
   if (!lastTrack || !lastTrack.title) return null;
 
-  // 1. Ekstrak artist ID atau cari artisnya di Deezer secara instan
+  // Jangan menebak artis dari judul video; itu sering menghasilkan radio yang tidak terkait.
   try {
     let artistId = lastTrack.artistId;
-    if (!artistId) {
-      let cleanArtistName = lastTrack.artist;
-      if (!cleanArtistName) {
-        const clean = lastTrack.title.replace(/[\(\[\{].*?[\)\]\}]/g, "").trim();
-        cleanArtistName = clean.includes("-") ? clean.split("-")[0].trim() : clean.split(" ").slice(0, 2).join(" ");
-      }
-
-      const dzSearch = await searchDeezer(cleanArtistName);
+    if (!artistId && lastTrack.artist) {
+      const dzSearch = await searchArtist(lastTrack.artist);
       artistId = dzSearch?.artist?.id;
     }
 
     if (artistId) {
-      // Ambil daftar radio artis Deezer (berisi lagu-lagu se-genre dari berbagai artis mirip)
       const radioRes = await fetch(`https://api.deezer.com/artist/${artistId}/radio?limit=25`, {
         signal: AbortSignal.timeout(3500)
       });
@@ -929,9 +924,11 @@ async function getAutoplayRecommendation(lastTrack, playedUrls = new Set()) {
       if (radioRes.ok) {
         const radioJson = await radioRes.json();
         const candidateTracks = radioJson.data || [];
-
-        // Acak urutan rekomendasi agar variatif
-        const shuffled = candidateTracks.sort(() => Math.random() - 0.5);
+        const shuffled = [...candidateTracks];
+        for (let index = shuffled.length - 1; index > 0; index -= 1) {
+          const randomIndex = Math.floor(Math.random() * (index + 1));
+          [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+        }
 
         for (const t of shuffled) {
           const fullTitle = `${t.artist?.name} - ${t.title}`;
@@ -969,11 +966,11 @@ async function getAutoplayRecommendation(lastTrack, playedUrls = new Set()) {
     console.warn("Deezer Autoplay error:", err.message);
   }
 
-  // 2. Fallback instan via YouTube getRelated jika track URL tersedia
+  // YouTube recommendations are more relevant than guessing an artist from a video title.
   if (lastTrack.actualYtUrl || (lastTrack.url && (lastTrack.url.includes("youtube") || lastTrack.url.includes("youtu.be")))) {
     try {
       const targetUrl = lastTrack.actualYtUrl || lastTrack.url;
-      const related = await ytdl.getRelated(targetUrl);
+      const related = await getRelated(targetUrl);
       if (Array.isArray(related) && related.length > 0) {
         const valid = related.filter((v) => {
           if (!v || !v.title || !v.url) return false;
