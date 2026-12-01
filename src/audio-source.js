@@ -49,7 +49,7 @@ function createSoundCloudAdapter(play) {
         throw new Error("Link ini bukan lagu SoundCloud.");
       }
       const duration = info.durationInSec || Math.floor((info.durationInMs || 0) / 1000);
-      return {
+      const track = {
         title: info.name || "SoundCloud Track",
         artist: info.user?.name || "",
         source: "soundcloud",
@@ -59,10 +59,14 @@ function createSoundCloudAdapter(play) {
         thumbnail: info.thumbnail || null,
         requester
       };
+      Object.defineProperty(track, "soundCloudInfo", { value: info });
+      return track;
     },
-    async stream(url) {
+    async stream(trackOrUrl) {
       await initialize();
-      const info = await play.stream(url);
+      const info = typeof trackOrUrl === "string"
+        ? await play.stream(trackOrUrl)
+        : await play.stream_from_info(trackOrUrl);
       return { stream: info.stream, type: info.type };
     }
   };
@@ -1087,7 +1091,7 @@ async function openAudioStream(track, allowedHosts = []) {
   }
 
   if (track.source === "soundcloud") {
-    return getSoundCloudAdapter().stream(track.url);
+    return getSoundCloudAdapter().stream(track.soundCloudInfo || track.url);
   }
 
   let url = track.url;

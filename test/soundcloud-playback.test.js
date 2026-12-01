@@ -9,6 +9,14 @@ const { createSoundCloudAdapter } = require("../src/audio-source");
 test("resolves and streams a SoundCloud track after initializing its client ID", async () => {
   const calls = [];
   const audioStream = new PassThrough();
+  const soundCloudInfo = {
+    type: "track",
+    name: "Test SoundCloud track",
+    user: { name: "Test artist" },
+    permalink: "https://soundcloud.com/artist/song",
+    durationInMs: 125000,
+    thumbnail: "https://example.com/cover.jpg"
+  };
   const adapter = createSoundCloudAdapter({
     async getFreeClientID() {
       calls.push("get-client-id");
@@ -23,17 +31,11 @@ test("resolves and streams a SoundCloud track after initializing its client ID",
       return "track";
     },
     async soundcloud() {
-      return {
-        type: "track",
-        name: "Test SoundCloud track",
-        user: { name: "Test artist" },
-        permalink: "https://soundcloud.com/artist/song",
-        durationInMs: 125000,
-        thumbnail: "https://example.com/cover.jpg"
-      };
+      return soundCloudInfo;
     },
-    async stream(url) {
-      calls.push(["stream", url]);
+    async stream_from_info(info) {
+      assert.equal(info, soundCloudInfo);
+      calls.push("stream-from-info");
       return { stream: audioStream, type: "arbitrary" };
     }
   });
@@ -46,15 +48,17 @@ test("resolves and streams a SoundCloud track after initializing its client ID",
     assert.equal(track.durationFormatted, "02:05");
     assert.equal(track.thumbnail, "https://example.com/cover.jpg");
     assert.equal(track.source, "soundcloud");
+    assert.equal(track.soundCloudInfo, soundCloudInfo);
+    assert.equal(Object.keys(track).includes("soundCloudInfo"), false);
 
-    const streamInfo = await adapter.stream(track.url);
+    const streamInfo = await adapter.stream(track.soundCloudInfo);
     assert.equal(streamInfo.stream, audioStream);
     assert.equal(streamInfo.type, "arbitrary");
     assert.deepEqual(calls, [
       "get-client-id",
       ["set-token", "test-client-id"],
       "validate",
-      ["stream", "https://soundcloud.com/artist/song"]
+      "stream-from-info"
     ]);
   } finally {
     audioStream.destroy();
@@ -73,7 +77,7 @@ test("rejects SoundCloud playlists with an explicit unsupported message", async 
     async soundcloud() {
       assert.fail("playlist metadata should not be requested");
     },
-    async stream() {
+    async stream_from_info() {
       assert.fail("playlists are not streamable as tracks");
     }
   });
