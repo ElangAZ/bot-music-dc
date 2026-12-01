@@ -37,6 +37,7 @@ function getFfmpegBinary() {
 
 const ffmpegExecutable = getFfmpegBinary();
 const MAX_QUEUE_SIZE = 100;
+const OPUS_BITRATE = 64_000;
 
 function createMusicManager({
   allowedHosts,
@@ -232,6 +233,7 @@ function createMusicManager({
         inputType: StreamType.Raw,
         inlineVolume: true
       });
+      resource.encoder?.setBitrate(OPUS_BITRATE);
       resource.volume.setVolume(queue.volume / 100);
       queue.currentResource = resource;
       queue.player.play(resource);
