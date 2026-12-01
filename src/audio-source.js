@@ -38,16 +38,24 @@ function createSoundCloudAdapter(play) {
     const formats = Array.isArray(info.formats)
       ? info.formats.filter((format) => format.format?.protocol === "hls")
       : [];
-    if (formats.length <= 1) {
-      const result = await play.stream_from_info(info);
-      return { stream: result.stream, type: result.type };
-    }
-
     const errors = [];
-    for (let quality = formats.length - 1; quality >= 0; quality -= 1) {
+    const qualities = formats.length > 1
+      ? Array.from({ length: formats.length }, (_, index) => formats.length - index - 1)
+      : [undefined];
+    for (const quality of qualities) {
       try {
-        const result = await play.stream_from_info(info, { quality });
-        return { stream: result.stream, type: result.type };
+        const result = quality === undefined
+          ? await play.stream_from_info(info)
+          : await play.stream_from_info(info, { quality });
+        try {
+          const inputUrl = new URL(result.url);
+          if (inputUrl.protocol !== "https:") {
+            throw new Error("SoundCloud returned a non-HTTPS audio URL.");
+          }
+          return { inputUrl: inputUrl.toString(), type: result.type };
+        } finally {
+          result.stream.destroy();
+        }
       } catch (error) {
         errors.push(error instanceof Error ? error.message : String(error));
       }

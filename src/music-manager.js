@@ -184,7 +184,7 @@ function createMusicManager({
         "-hide_banner",
         "-loglevel", "error",
         "-threads", "1",
-        "-i", "pipe:0",
+        "-i", audio.inputUrl || "pipe:0",
         "-vn",
         "-f", "s16le",
         "-ar", "48000",
@@ -194,7 +194,7 @@ function createMusicManager({
 
       const process = spawn(ffmpegExecutable, ffmpegArgs, {
         windowsHide: true,
-        stdio: ["pipe", "pipe", "pipe"]
+        stdio: [audio.inputUrl ? "ignore" : "pipe", "pipe", "pipe"]
       });
       queue.process = process;
 
@@ -203,7 +203,7 @@ function createMusicManager({
       process.stderr.on("data", (chunk) => {
         stderr = `${stderr}${chunk}`.slice(-4000);
       });
-      process.stdin.on("error", (error) => {
+      process.stdin?.on("error", (error) => {
         if (error.code !== "EPIPE") logger.error(`[${guildId}] FFmpeg input error:`, error);
       });
       process.on("error", (error) => {
@@ -220,14 +220,16 @@ function createMusicManager({
           queue.player.stop(true);
         }
       });
-      audio.stream.on("error", (error) => {
-        logger.error(`[${guildId}] Audio stream error:`, error);
-        if (generation === queue.generation) {
-          queue.skipCurrent = true;
-          queue.player.stop(true);
-        }
-      });
-      audio.stream.pipe(process.stdin);
+      if (audio.stream) {
+        audio.stream.on("error", (error) => {
+          logger.error(`[${guildId}] Audio stream error:`, error);
+          if (generation === queue.generation) {
+            queue.skipCurrent = true;
+            queue.player.stop(true);
+          }
+        });
+        audio.stream.pipe(process.stdin);
+      }
 
       const resource = createAudioResource(process.stdout, {
         inputType: StreamType.Raw,

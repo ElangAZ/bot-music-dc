@@ -15,7 +15,8 @@ test("resolves and streams a SoundCloud track after initializing its client ID",
     user: { name: "Test artist" },
     permalink: "https://soundcloud.com/artist/song",
     durationInMs: 125000,
-    thumbnail: "https://example.com/cover.jpg"
+    thumbnail: "https://example.com/cover.jpg",
+    formats: [{ format: { protocol: "hls" } }]
   };
   const adapter = createSoundCloudAdapter({
     async getFreeClientID() {
@@ -36,7 +37,11 @@ test("resolves and streams a SoundCloud track after initializing its client ID",
     async stream_from_info(info) {
       assert.equal(info, soundCloudInfo);
       calls.push("stream-from-info");
-      return { stream: audioStream, type: "arbitrary" };
+      return {
+        stream: audioStream,
+        type: "arbitrary",
+        url: "https://playback.media-streaming.soundcloud.cloud/playlist.m3u8"
+      };
     }
   });
 
@@ -52,8 +57,9 @@ test("resolves and streams a SoundCloud track after initializing its client ID",
     assert.equal(Object.keys(track).includes("soundCloudInfo"), false);
 
     const streamInfo = await adapter.stream(track.soundCloudInfo);
-    assert.equal(streamInfo.stream, audioStream);
+    assert.equal(streamInfo.inputUrl, "https://playback.media-streaming.soundcloud.cloud/playlist.m3u8");
     assert.equal(streamInfo.type, "arbitrary");
+    assert.equal(audioStream.destroyed, true);
     assert.deepEqual(calls, [
       "get-client-id",
       ["set-token", "test-client-id"],
@@ -85,15 +91,20 @@ test("tries alternate SoundCloud formats when the preferred format returns 404",
       assert.equal(info, soundCloudInfo);
       calls.push(options.quality);
       if (options.quality === 2) throw new Error("Got 404 from the request");
-      return { stream: audioStream, type: "arbitrary" };
+      return {
+        stream: audioStream,
+        type: "arbitrary",
+        url: "https://playback.media-streaming.soundcloud.cloud/playlist.m3u8"
+      };
     }
   });
 
   try {
     const result = await adapter.stream(soundCloudInfo);
-    assert.equal(result.stream, audioStream);
+    assert.equal(result.inputUrl, "https://playback.media-streaming.soundcloud.cloud/playlist.m3u8");
     assert.equal(result.type, "arbitrary");
     assert.deepEqual(calls, [2, 1]);
+    assert.equal(audioStream.destroyed, true);
   } finally {
     audioStream.destroy();
   }
