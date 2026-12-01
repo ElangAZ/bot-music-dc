@@ -110,7 +110,98 @@ test("tries alternate SoundCloud formats when the preferred format returns 404",
   }
 });
 
-test("rejects SoundCloud playlists with an explicit unsupported message", async () => {
+test("resolves SoundCloud playlists and preserves track order and playlist metadata", async () => {
+  const resolvedUrl = "https://soundcloud.com/artist/sets/mix";
+  const playlistTracks = Array.from({ length: 3 }, (_, index) => ({
+    type: "track",
+    name: `Track ${index + 1}`,
+    user: { name: "Artist" },
+    permalink: `https://soundcloud.com/artist/track-${index + 1}`,
+    durationInSec: 60 + index,
+    formats: [{ format: { protocol: "hls" } }]
+  }));
+  const adapter = createSoundCloudAdapter({
+    async getFreeClientID() {
+      return "test-client-id";
+    },
+    async setToken() {},
+    async so_validate(url) {
+      assert.equal(url, resolvedUrl);
+      return "playlist";
+    },
+    async soundcloud(url) {
+      assert.equal(url, resolvedUrl);
+      return {
+        type: "playlist",
+        name: "Your Mix 1",
+        url: "https://api.soundcloud.com/playlists/123",
+        tracksCount: playlistTracks.length,
+        async all_tracks() {
+          return playlistTracks;
+        }
+      };
+    }
+  });
+
+  const tracks = await adapter.resolve(resolvedUrl, "requester");
+  assert.deepEqual(tracks.map((track) => track.title), ["Track 1", "Track 2", "Track 3"]);
+  assert.deepEqual(tracks.map((track) => track.playlistIndex), [1, 2, 3]);
+  assert.equal(tracks[0].playlistTitle, "Your Mix 1");
+  assert.equal(tracks[0].playlistUrl, resolvedUrl);
+  assert.equal(tracks[0].playlistTotal, 3);
+  assert.equal(tracks[0].playlistAdded, 3);
+  assert.equal(tracks[1].requester, "requester");
+  assert.equal(tracks[0].soundCloudInfo, playlistTracks[0]);
+});
+
+test("resolves SoundCloud short links before fetching playlist metadata", async () => {
+  const resolvedUrl = "https://soundcloud.com/artist/sets/mix";
+  let fetchedUrl;
+  const adapter = createSoundCloudAdapter({
+    async getFreeClientID() {
+      return "test-client-id";
+    },
+    async setToken() {},
+    async so_validate(url) {
+      assert.equal(url, resolvedUrl);
+      return "playlist";
+    },
+    async soundcloud() {
+      return {
+        type: "playlist",
+        name: "Mix",
+        tracksCount: 1,
+        async all_tracks() {
+          return [{
+            type: "track",
+            name: "Track",
+            formats: [{ format: { protocol: "hls" } }]
+          }];
+        }
+      };
+    }
+  }, async (url, options) => {
+    fetchedUrl = url;
+    assert.equal(options.redirect, "follow");
+    return {
+      ok: true,
+      url: resolvedUrl,
+      body: { async cancel() {} }
+    };
+  });
+
+  const tracks = await adapter.resolve("https://on.soundcloud.com/example", "requester");
+  assert.equal(fetchedUrl, "https://on.soundcloud.com/example");
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0].playlistTitle, "Mix");
+});
+
+test("limits SoundCloud mixes to the queue playlist maximum", async () => {
+  const playlistTracks = Array.from({ length: 105 }, (_, index) => ({
+    type: "track",
+    name: `Track ${index + 1}`,
+    formats: [{ format: { protocol: "hls" } }]
+  }));
   const adapter = createSoundCloudAdapter({
     async getFreeClientID() {
       return "test-client-id";
@@ -120,15 +211,45 @@ test("rejects SoundCloud playlists with an explicit unsupported message", async 
       return "playlist";
     },
     async soundcloud() {
-      assert.fail("playlist metadata should not be requested");
+      return {
+        type: "playlist",
+        name: "Large Mix",
+        tracksCount: playlistTracks.length,
+        async all_tracks() {
+          return playlistTracks;
+        }
+      };
+    }
+  });
+
+  const tracks = await adapter.resolve("https://soundcloud.com/artist/sets/mix", "requester");
+  assert.equal(tracks.length, 100);
+  assert.equal(tracks[99].playlistIndex, 100);
+  assert.equal(tracks[0].playlistTotal, 105);
+  assert.equal(tracks[0].playlistAdded, 100);
+});
+
+test("rejects SoundCloud playlists with no public playable tracks", async () => {
+  const adapter = createSoundCloudAdapter({
+    async getFreeClientID() {
+      return "test-client-id";
     },
-    async stream_from_info() {
-      assert.fail("playlists are not streamable as tracks");
+    async setToken() {},
+    async so_validate() {
+      return "playlist";
+    },
+    async soundcloud() {
+      return {
+        type: "playlist",
+        async all_tracks() {
+          return [];
+        }
+      };
     }
   });
 
   await assert.rejects(
     adapter.resolve("https://soundcloud.com/artist/sets/playlist"),
-    /Link playlist SoundCloud belum didukung/
+    /tidak memiliki track publik yang bisa diputar/
   );
 });

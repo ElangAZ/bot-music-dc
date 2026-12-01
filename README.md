@@ -49,7 +49,7 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 
 ### SoundCloud
 
-Putar lagu SoundCloud publik dengan mengirim `mp <link lagu>` atau memakai `/play` lalu menempel link lagu pada opsi `query`. Link playlist SoundCloud belum didukung.
+Putar track atau playlist/mix SoundCloud publik dengan mengirim `mp <link>` atau memakai `/play` lalu menempel link pada opsi `query`. Link pendek SoundCloud juga didukung. Maksimal 100 track dari playlist ditambahkan ke antrean.
 
 ### Spotify (opsional, untuk playlist & album)
 

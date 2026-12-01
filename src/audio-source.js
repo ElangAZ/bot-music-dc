@@ -8,17 +8,18 @@ const config = readConfig(process.env);
 const ytdl = new Ytdl();
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
+const MAX_SOUND_CLOUD_PLAYLIST_TRACKS = 100;
 
 function isSoundCloudUrl(value) {
   try {
     const hostname = new URL(value).hostname.toLowerCase();
-    return hostname === "soundcloud.com" || hostname.endsWith(".soundcloud.com");
+    return hostname === "snd.sc" || hostname === "soundcloud.com" || hostname.endsWith(".soundcloud.com");
   } catch {
     return false;
   }
 }
 
-function createSoundCloudAdapter(play) {
+function createSoundCloudAdapter(play, fetchImpl = fetch) {
   let clientIdPromise = null;
 
   function initialize() {
@@ -32,6 +33,45 @@ function createSoundCloudAdapter(play) {
       });
     }
     return clientIdPromise;
+  }
+
+  async function resolveShortUrl(url) {
+    const parsedUrl = new URL(url);
+    if (parsedUrl.hostname.toLowerCase() !== "on.soundcloud.com") return url;
+
+    const response = await fetchImpl(url, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(10_000)
+    });
+    await response.body?.cancel();
+    if (!response.ok || !isSoundCloudUrl(response.url) || new URL(response.url).hostname === parsedUrl.hostname) {
+      throw new Error("Link pendek SoundCloud tidak dapat diarahkan ke track atau playlist publik.");
+    }
+    return response.url;
+  }
+
+  function toTrack(info, requester, playlist = null) {
+    const duration = info.durationInSec || Math.floor((info.durationInMs || 0) / 1000);
+    const track = {
+      title: info.name || "SoundCloud Track",
+      artist: info.user?.name || "",
+      source: "soundcloud",
+      url: info.permalink || info.url,
+      duration,
+      durationFormatted: formatDuration(duration),
+      thumbnail: info.thumbnail || null,
+      requester
+    };
+    if (playlist) {
+      track.isPlaylist = true;
+      track.playlistTitle = playlist.title;
+      track.playlistUrl = playlist.url;
+      track.playlistIndex = playlist.index;
+      track.playlistTotal = playlist.total;
+      track.playlistAdded = playlist.added;
+    }
+    Object.defineProperty(track, "soundCloudInfo", { value: info });
+    return track;
   }
 
   async function streamFromInfo(info) {
@@ -66,30 +106,34 @@ function createSoundCloudAdapter(play) {
   return {
     async resolve(url, requester) {
       await initialize();
-      const type = await play.so_validate(url);
-      if (type !== "track") {
-        throw new Error(type === "playlist"
-          ? "Link playlist SoundCloud belum didukung; gunakan link satu lagu."
-          : "Link ini bukan lagu SoundCloud publik yang didukung.");
+      const resolvedUrl = await resolveShortUrl(url);
+      const type = await play.so_validate(resolvedUrl);
+      if (type !== "track" && type !== "playlist") {
+        throw new Error("Link ini bukan track atau playlist SoundCloud publik yang didukung.");
       }
 
-      const info = await play.soundcloud(url);
-      if (!info || info.type !== "track") {
-        throw new Error("Link ini bukan lagu SoundCloud.");
+      const info = await play.soundcloud(resolvedUrl);
+      if (info?.type === "track") return toTrack(info, requester);
+      if (!info || info.type !== "playlist") {
+        throw new Error("Link ini bukan track atau playlist SoundCloud.");
       }
-      const duration = info.durationInSec || Math.floor((info.durationInMs || 0) / 1000);
-      const track = {
-        title: info.name || "SoundCloud Track",
-        artist: info.user?.name || "",
-        source: "soundcloud",
-        url: info.permalink || info.url || url,
-        duration,
-        durationFormatted: formatDuration(duration),
-        thumbnail: info.thumbnail || null,
-        requester
-      };
-      Object.defineProperty(track, "soundCloudInfo", { value: info });
-      return track;
+
+      const playlistTracks = await info.all_tracks();
+      const playableTracks = playlistTracks
+        .filter((track) => track?.type === "track" && track.formats?.length)
+        .slice(0, MAX_SOUND_CLOUD_PLAYLIST_TRACKS);
+      if (playableTracks.length === 0) {
+        throw new Error("Playlist SoundCloud ini tidak memiliki track publik yang bisa diputar.");
+      }
+      const total = info.tracksCount || playlistTracks.length;
+      const added = playableTracks.length;
+      return playableTracks.map((track, index) => toTrack(track, requester, {
+        title: info.name || "SoundCloud Mix",
+        url: resolvedUrl,
+        index: index + 1,
+        total,
+        added
+      }));
     },
     async stream(trackOrUrl) {
       await initialize();
@@ -914,7 +958,8 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
   // 4. Cek SoundCloud URL
   if (isSoundCloudUrl(trimmed)) {
     try {
-      return [await getSoundCloudAdapter().resolve(trimmed, requester)];
+      const soundCloudTracks = await getSoundCloudAdapter().resolve(trimmed, requester);
+      return Array.isArray(soundCloudTracks) ? soundCloudTracks : [soundCloudTracks];
     } catch (err) {
       console.warn("SoundCloud resolving error:", err.message);
       throw new Error(`Tidak dapat memuat lagu SoundCloud: ${err.message}`);
