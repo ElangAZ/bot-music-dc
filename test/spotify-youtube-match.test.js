@@ -3,7 +3,35 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 process.env.DISCORD_TOKEN ||= "test-discord-token";
-const { getSpotifyYouTubeMatch } = require("../src/audio-source");
+const {
+  extractSpotifyEmbedMetadata,
+  getSpotifyYouTubeMatch
+} = require("../src/audio-source");
+
+test("reads exact artist, title, and duration from Spotify embed metadata", () => {
+  const html = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: {
+      pageProps: {
+        state: {
+          data: {
+            entity: {
+              type: "track",
+              name: "okay.",
+              artists: [{ name: "Tenxi" }],
+              duration: 119248
+            }
+          }
+        }
+      }
+    }
+  })}</script>`;
+
+  assert.deepEqual(extractSpotifyEmbedMetadata(html), {
+    name: "okay.",
+    artists: ["Tenxi"],
+    duration: 119248
+  });
+});
 
 test("chooses the YouTube result matching Spotify title, artist, and duration", () => {
   const wrongResult = {

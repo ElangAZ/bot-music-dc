@@ -355,6 +355,34 @@ async function searchDeezer(query) {
 let spotifyAccessToken = null;
 let spotifyTokenExpiresAt = 0;
 
+function extractSpotifyEmbedMetadata(html) {
+  const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!match) return null;
+
+  const root = JSON.parse(match[1]);
+  const entity = root.props?.pageProps?.state?.data?.entity;
+  if (entity?.type !== "track") return null;
+
+  return {
+    name: entity.name || entity.title || "",
+    artists: (entity.artists || []).map((artist) => artist.name).filter(Boolean),
+    duration: Number(entity.duration) || 0
+  };
+}
+
+async function getSpotifyEmbedMetadata(url) {
+  const match = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?track\/([a-zA-Z0-9]+)/i);
+  if (!match) return null;
+
+  const response = await fetch(`https://open.spotify.com/embed/track/${match[1]}`, {
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!response.ok) {
+    throw new Error(`Spotify embed metadata gagal (${response.status}).`);
+  }
+  return extractSpotifyEmbedMetadata(await response.text());
+}
+
 function getSpotifyYouTubeMatch(videos, track) {
   const normalizeTokens = (value) => String(value || "")
     .normalize("NFD")
@@ -883,16 +911,22 @@ async function resolveSpotify(url, requester) {
     if (oembedRes.ok) {
       const data = await oembedRes.json();
       const rawTitle = data.title || "Spotify Track";
-      const deezerTrack = await searchDeezer(rawTitle);
-      const sec = deezerTrack?.duration || 0;
-      const title = deezerTrack ? `${deezerTrack.artist?.name} - ${deezerTrack.title}` : rawTitle;
-      const thumbnail = data.thumbnail_url || deezerTrack?.album?.cover_big || null;
+      let spotifyMetadata = null;
+      try {
+        spotifyMetadata = await getSpotifyEmbedMetadata(url);
+      } catch (error) {
+        console.warn("Spotify embed metadata gagal:", error.message);
+      }
+      const trackName = spotifyMetadata?.name || rawTitle;
+      const artist = spotifyMetadata?.artists.join(" & ") || "";
+      const sec = Math.floor((spotifyMetadata?.duration || 0) / 1000);
+      const title = artist ? `${artist} - ${trackName}` : trackName;
+      const thumbnail = data.thumbnail_url || null;
       return [{
         title,
-        trackName: deezerTrack?.title || rawTitle,
-        query: `${title} official audio`,
-        artist: deezerTrack?.artist?.name || "",
-        artistId: deezerTrack?.artist?.id || null,
+        trackName,
+        query: `${artist ? `${artist} ` : ""}${trackName} official audio`,
+        artist,
         source: "spotify",
         url,
         duration: sec,
@@ -1349,6 +1383,8 @@ module.exports = {
   fetchLyrics,
   searchTracks,
   getSpotifyAccessToken,
+  extractSpotifyEmbedMetadata,
+  getSpotifyEmbedMetadata,
   getSpotifyYouTubeMatch,
   resolveSpotify,
   resolveYouTubePlaylist,
