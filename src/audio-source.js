@@ -27,6 +27,7 @@ function createSoundCloudAdapter(play, fetchImpl = fetch) {
       clientIdPromise = (async () => {
         const clientId = await play.getFreeClientID();
         await play.setToken({ soundcloud: { client_id: clientId } });
+        return clientId;
       })().catch((error) => {
         clientIdPromise = null;
         throw error;
@@ -48,6 +49,15 @@ function createSoundCloudAdapter(play, fetchImpl = fetch) {
       throw new Error("Link pendek SoundCloud tidak dapat diarahkan ke track atau playlist publik.");
     }
     return response.url;
+  }
+
+  async function fetchSoundCloudJson(url) {
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`SoundCloud API mengembalikan HTTP ${response.status}.`);
+    }
+    return response.json();
   }
 
   function toTrack(info, requester, playlist = null) {
@@ -72,6 +82,56 @@ function createSoundCloudAdapter(play, fetchImpl = fetch) {
     }
     Object.defineProperty(track, "soundCloudInfo", { value: info });
     return track;
+  }
+
+  async function resolveSystemPlaylist(url, clientId, requester) {
+    const resolveUrl = new URL("https://api-v2.soundcloud.com/resolve");
+    resolveUrl.searchParams.set("url", url);
+    resolveUrl.searchParams.set("client_id", clientId);
+    const playlist = await fetchSoundCloudJson(resolveUrl);
+    if (playlist.kind !== "system-playlist") return null;
+
+    const entries = (playlist.tracks || [])
+      .filter((entry) => entry?.kind === "track" && entry.id)
+      .slice(0, MAX_SOUND_CLOUD_PLAYLIST_TRACKS);
+    if (entries.length === 0) {
+      throw new Error("Mix SoundCloud ini tidak memiliki track yang bisa diputar.");
+    }
+
+    const resolvedById = new Map();
+    for (let offset = 0; offset < entries.length; offset += 50) {
+      const batch = entries.slice(offset, offset + 50);
+      const tracksUrl = new URL("https://api-v2.soundcloud.com/tracks");
+      tracksUrl.searchParams.set("ids", batch.map((entry) => entry.id).join(","));
+      tracksUrl.searchParams.set("client_id", clientId);
+      const tracks = await fetchSoundCloudJson(tracksUrl);
+      for (const track of Array.isArray(tracks) ? tracks : tracks.collection || []) {
+        if (track?.kind === "track" && track.media?.transcodings?.length) {
+          resolvedById.set(String(track.id), track);
+        }
+      }
+    }
+
+    const playableTracks = entries
+      .map((entry) => resolvedById.get(String(entry.id)))
+      .filter(Boolean);
+    if (playableTracks.length === 0) {
+      throw new Error("Mix SoundCloud ini tidak memiliki track publik yang bisa diputar.");
+    }
+
+    const total = playlist.tracks.length;
+    const added = playableTracks.length;
+    return playableTracks.map((track, index) => toTrack(
+      new play.SoundCloudTrack(track),
+      requester,
+      {
+        title: playlist.title || "SoundCloud Mix",
+        url: playlist.permalink_url || playlist.permalink || url,
+        index: index + 1,
+        total,
+        added
+      }
+    ));
   }
 
   async function streamFromInfo(info) {
@@ -105,10 +165,12 @@ function createSoundCloudAdapter(play, fetchImpl = fetch) {
 
   return {
     async resolve(url, requester) {
-      await initialize();
+      const clientId = await initialize();
       const resolvedUrl = await resolveShortUrl(url);
       const type = await play.so_validate(resolvedUrl);
       if (type !== "track" && type !== "playlist") {
+        const systemPlaylist = await resolveSystemPlaylist(resolvedUrl, clientId, requester);
+        if (systemPlaylist) return systemPlaylist;
         throw new Error("Link ini bukan track atau playlist SoundCloud publik yang didukung.");
       }
 

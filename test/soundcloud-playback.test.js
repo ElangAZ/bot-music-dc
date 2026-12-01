@@ -196,6 +196,87 @@ test("resolves SoundCloud short links before fetching playlist metadata", async 
   assert.equal(tracks[0].playlistTitle, "Mix");
 });
 
+test("resolves SoundCloud Discover system mixes through the SoundCloud API", async () => {
+  const mixUrl = "https://soundcloud.com/discover/sets/your-moods:1534307924:1";
+  const trackEntries = [
+    { kind: "track", id: 101 },
+    { kind: "track", id: 202 },
+    { kind: "track", id: 303 }
+  ];
+  const details = trackEntries.map((entry) => ({
+    kind: "track",
+    id: entry.id,
+    title: `Track ${entry.id}`,
+    permalink_url: `https://soundcloud.com/artist/track-${entry.id}`,
+    duration: 90_000,
+    artwork_url: "https://example.com/cover.jpg",
+    user: { username: "Artist" },
+    media: { transcodings: [{ url: "https://api.soundcloud.com/media/track" }] }
+  }));
+  const fetchCalls = [];
+  class MockSoundCloudTrack {
+    constructor(track) {
+      this.name = track.title;
+      this.type = "track";
+      this.permalink = track.permalink_url;
+      this.durationInMs = track.duration;
+      this.user = { name: track.user.username };
+      this.thumbnail = track.artwork_url;
+      this.formats = track.media.transcodings;
+    }
+  }
+  const adapter = createSoundCloudAdapter({
+    async getFreeClientID() {
+      return "test-client-id";
+    },
+    async setToken() {},
+    async so_validate(url) {
+      assert.equal(url, mixUrl);
+      return false;
+    },
+    async soundcloud() {
+      assert.fail("system mixes use the SoundCloud API resolver");
+    },
+    SoundCloudTrack: MockSoundCloudTrack
+  }, async (url) => {
+    const requestUrl = new URL(url);
+    fetchCalls.push(requestUrl);
+    if (requestUrl.pathname.endsWith("/resolve")) {
+      return {
+        ok: true,
+        async json() {
+          return {
+            kind: "system-playlist",
+            title: "Your Mix 1",
+            permalink_url: mixUrl,
+            tracks: trackEntries
+          };
+        }
+      };
+    }
+    return {
+      ok: true,
+      async json() {
+        return details.slice().reverse();
+      }
+    };
+  });
+
+  const tracks = await adapter.resolve(mixUrl, "requester");
+  assert.deepEqual(tracks.map((track) => track.title), ["Track 101", "Track 202", "Track 303"]);
+  assert.deepEqual(fetchCalls.map((url) => url.pathname), [
+    "/resolve",
+    "/tracks"
+  ]);
+  assert.equal(fetchCalls[0].searchParams.get("url"), mixUrl);
+  assert.equal(fetchCalls[1].searchParams.get("ids"), "101,202,303");
+  assert.equal(tracks[0].playlistTitle, "Your Mix 1");
+  assert.equal(tracks[0].playlistIndex, 1);
+  assert.equal(tracks[2].playlistIndex, 3);
+  assert.equal(tracks[0].playlistTotal, 3);
+  assert.equal(tracks[0].soundCloudInfo.type, "track");
+});
+
 test("limits SoundCloud mixes to the queue playlist maximum", async () => {
   const playlistTracks = Array.from({ length: 105 }, (_, index) => ({
     type: "track",
