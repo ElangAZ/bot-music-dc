@@ -4,7 +4,7 @@ Bot musik Discord berbasis Node.js dengan antrean terpisah per server, kontrol s
 
 ## Batasan sumber audio
 
-URL stream audio langsung hanya diterima dari hostname HTTPS yang Anda masukkan ke `ALLOWED_AUDIO_HOSTS`. Link YouTube dan Spotify diproses melalui dukungan khusus bot, bukan sebagai stream langsung; playlist YouTube memerlukan `YOUTUBE_API_KEY` agar seluruh daftar dapat dibaca dengan andal. Gunakan hanya sumber dan konten yang memang mengizinkan pemutaran ulang; bot tidak melewati proteksi platform.
+URL stream audio langsung hanya diterima dari hostname HTTPS yang Anda masukkan ke `ALLOWED_AUDIO_HOSTS`. Link YouTube, SoundCloud, dan Spotify diproses melalui dukungan khusus bot, bukan sebagai stream langsung; playlist YouTube memerlukan `YOUTUBE_API_KEY` agar seluruh daftar dapat dibaca dengan andal. Gunakan hanya sumber dan konten yang memang mengizinkan pemutaran ulang; bot tidak melewati proteksi platform.
 
 ## Persiapan
 
@@ -37,7 +37,7 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 
 ## Perintah bot
 
-- `/play url:<URL>` — tambah stream langsung ke antrean.
+- `/play query:<judul atau link>` — putar lagu dari YouTube, SoundCloud, Spotify, Deezer, atau judul lagu.
 - `/pause`, `/resume`, `/skip`, `/stop`
 - `/queue`, `/nowplaying`, `/volume level:<0-100>`
 - `/profile [user]` — total waktu mendengarkan, jumlah lagu dimulai, dan lagu teratas di server ini. `mprofile [@user]` tersedia sebagai prefix.
@@ -46,6 +46,10 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 - `/247 aktif:<true|false>` — menyimpan voice channel untuk dicoba sambungkan kembali saat bot restart.
 - `/spotify url:<link>` — putar playlist/album/track Spotify *(butuh `SPOTIFY_CLIENT_ID` & `SPOTIFY_CLIENT_SECRET` di `.env`)*.
 - Prefix chat: `mp`, `m`, `sp`, `ml`, `mpause`, `mresume`, `mskip`, `mn`, `mstop`, `mnp`, `mqueue`, `mq`, `mhelp`, `mh`.
+
+### SoundCloud
+
+Putar lagu SoundCloud publik dengan mengirim `mp <link lagu>` atau memakai `/play` lalu menempel link lagu pada opsi `query`. Link playlist SoundCloud belum didukung.
 
 ### Spotify (opsional, untuk playlist & album)
 

@@ -254,6 +254,7 @@ function createHelpEmbed() {
           "• `mnp` — Tampilkan kartu musik lagu saat ini",
           "• `mprofile [@user]` — Lihat profil dan statistik musik",
           "• `mqueue` / `mq` — Tampilkan antrean lagu",
+          "• `mp <link SoundCloud>` — Putar lagu SoundCloud publik",
           "• `sp <link Spotify>` — Putar playlist/album/track Spotify *(contoh: `sp https://open.spotify.com/playlist/xxxxxx`)*",
           "• `mp <link playlist YouTube>` — Tambahkan lagu-lagu playlist ke antrean",
           "• `mhelp` / `mh` — Menampilkan bantuan ini"
@@ -262,7 +263,7 @@ function createHelpEmbed() {
       {
         name: "🎮 Slash Commands (Gunakan `/`):",
         value: [
-          "• `/play <query>` — Putar lagu atau playlist YouTube",
+          "• `/play <query>` — Putar lagu dari YouTube atau SoundCloud",
           "• `/search <query>` — Cari lagu dan pilih pilihan",
           "• `/spotify <url>` — Putar playlist/album/track Spotify",
           "• `/queue` & `/nowplaying` — Status antrean & lagu saat ini",

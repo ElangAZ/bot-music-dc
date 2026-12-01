@@ -9,6 +9,71 @@ const ytdl = new Ytdl();
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 
+function isSoundCloudUrl(value) {
+  try {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return hostname === "soundcloud.com" || hostname.endsWith(".soundcloud.com");
+  } catch {
+    return false;
+  }
+}
+
+function createSoundCloudAdapter(play) {
+  let clientIdPromise = null;
+
+  function initialize() {
+    if (!clientIdPromise) {
+      clientIdPromise = (async () => {
+        const clientId = await play.getFreeClientID();
+        await play.setToken({ soundcloud: { client_id: clientId } });
+      })().catch((error) => {
+        clientIdPromise = null;
+        throw error;
+      });
+    }
+    return clientIdPromise;
+  }
+
+  return {
+    async resolve(url, requester) {
+      await initialize();
+      const type = await play.so_validate(url);
+      if (type !== "track") {
+        throw new Error(type === "playlist"
+          ? "Link playlist SoundCloud belum didukung; gunakan link satu lagu."
+          : "Link ini bukan lagu SoundCloud publik yang didukung.");
+      }
+
+      const info = await play.soundcloud(url);
+      if (!info || info.type !== "track") {
+        throw new Error("Link ini bukan lagu SoundCloud.");
+      }
+      const duration = info.durationInSec || Math.floor((info.durationInMs || 0) / 1000);
+      return {
+        title: info.name || "SoundCloud Track",
+        artist: info.user?.name || "",
+        source: "soundcloud",
+        url: info.permalink || info.url || url,
+        duration,
+        durationFormatted: formatDuration(duration),
+        thumbnail: info.thumbnail || null,
+        requester
+      };
+    },
+    async stream(url) {
+      await initialize();
+      const info = await play.stream(url);
+      return { stream: info.stream, type: info.type };
+    }
+  };
+}
+
+let soundCloudAdapter;
+function getSoundCloudAdapter() {
+  if (!soundCloudAdapter) soundCloudAdapter = createSoundCloudAdapter(require("play-dl"));
+  return soundCloudAdapter;
+}
+
 function formatDuration(seconds) {
   if (!seconds || isNaN(seconds)) return "00:00";
   const mins = Math.floor(seconds / 60);
@@ -814,25 +879,12 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
   }
 
   // 4. Cek SoundCloud URL
-  if (trimmed.includes("soundcloud.com")) {
+  if (isSoundCloudUrl(trimmed)) {
     try {
-      const play = require("play-dl");
-      const scType = await play.so_validate(trimmed);
-      if (scType === "track") {
-        const scInfo = await play.soundcloud(trimmed);
-        const sec = scInfo.durationInSec || 0;
-        return [{
-          title: scInfo.name || "SoundCloud Track",
-          source: "soundcloud",
-          url: scInfo.url,
-          duration: sec,
-          durationFormatted: formatDuration(sec),
-          thumbnail: scInfo.thumbnail || null,
-          requester
-        }];
-      }
+      return [await getSoundCloudAdapter().resolve(trimmed, requester)];
     } catch (err) {
       console.warn("SoundCloud resolving error:", err.message);
+      throw new Error(`Tidak dapat memuat lagu SoundCloud: ${err.message}`);
     }
   }
 
@@ -1035,9 +1087,7 @@ async function openAudioStream(track, allowedHosts = []) {
   }
 
   if (track.source === "soundcloud") {
-    const play = require("play-dl");
-    const streamInfo = await play.stream(track.url);
-    return { stream: streamInfo.stream, type: streamInfo.type };
+    return getSoundCloudAdapter().stream(track.url);
   }
 
   let url = track.url;
@@ -1089,5 +1139,6 @@ module.exports = {
   getSpotifyAccessToken,
   resolveSpotify,
   resolveYouTubePlaylist,
-  extractYouTubePlaylistId
+  extractYouTubePlaylistId,
+  createSoundCloudAdapter
 };
