@@ -34,6 +34,27 @@ function createSoundCloudAdapter(play) {
     return clientIdPromise;
   }
 
+  async function streamFromInfo(info) {
+    const formats = Array.isArray(info.formats)
+      ? info.formats.filter((format) => format.format?.protocol === "hls")
+      : [];
+    if (formats.length <= 1) {
+      const result = await play.stream_from_info(info);
+      return { stream: result.stream, type: result.type };
+    }
+
+    const errors = [];
+    for (let quality = formats.length - 1; quality >= 0; quality -= 1) {
+      try {
+        const result = await play.stream_from_info(info, { quality });
+        return { stream: result.stream, type: result.type };
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    throw new Error(`SoundCloud tidak menyediakan stream yang dapat diputar (${errors.join("; ")}).`);
+  }
+
   return {
     async resolve(url, requester) {
       await initialize();
@@ -65,9 +86,9 @@ function createSoundCloudAdapter(play) {
     async stream(trackOrUrl) {
       await initialize();
       const info = typeof trackOrUrl === "string"
-        ? await play.stream(trackOrUrl)
-        : await play.stream_from_info(trackOrUrl);
-      return { stream: info.stream, type: info.type };
+        ? await play.soundcloud(trackOrUrl)
+        : trackOrUrl;
+      return streamFromInfo(info);
     }
   };
 }

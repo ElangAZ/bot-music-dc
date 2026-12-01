@@ -65,6 +65,40 @@ test("resolves and streams a SoundCloud track after initializing its client ID",
   }
 });
 
+test("tries alternate SoundCloud formats when the preferred format returns 404", async () => {
+  const calls = [];
+  const audioStream = new PassThrough();
+  const soundCloudInfo = {
+    type: "track",
+    formats: [
+      { format: { protocol: "hls" } },
+      { format: { protocol: "hls" } },
+      { format: { protocol: "hls" } }
+    ]
+  };
+  const adapter = createSoundCloudAdapter({
+    async getFreeClientID() {
+      return "test-client-id";
+    },
+    async setToken() {},
+    async stream_from_info(info, options) {
+      assert.equal(info, soundCloudInfo);
+      calls.push(options.quality);
+      if (options.quality === 2) throw new Error("Got 404 from the request");
+      return { stream: audioStream, type: "arbitrary" };
+    }
+  });
+
+  try {
+    const result = await adapter.stream(soundCloudInfo);
+    assert.equal(result.stream, audioStream);
+    assert.equal(result.type, "arbitrary");
+    assert.deepEqual(calls, [2, 1]);
+  } finally {
+    audioStream.destroy();
+  }
+});
+
 test("rejects SoundCloud playlists with an explicit unsupported message", async () => {
   const adapter = createSoundCloudAdapter({
     async getFreeClientID() {
