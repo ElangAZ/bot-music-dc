@@ -39,8 +39,19 @@ function getFfmpegBinary() {
 const ffmpegExecutable = getFfmpegBinary();
 const MAX_QUEUE_SIZE = 100;
 const OPUS_BITRATE = 64_000;
+const OPUS_SET_COMPLEXITY_REQUEST = 4010;
+const OPUS_COMPLEXITY = 6;
 // Two seconds of 48 kHz, stereo, 16-bit PCM.
 const PCM_BUFFER_HIGH_WATER_MARK = 48_000 * 4 * 2;
+
+function configureOpusEncoder(encoder) {
+  encoder?.setBitrate?.(OPUS_BITRATE);
+  const nativeEncoder = encoder?.encoder;
+  const applyEncoderCTL = nativeEncoder?.applyEncoderCTL || nativeEncoder?.encoderCTL;
+  if (typeof applyEncoderCTL === "function") {
+    applyEncoderCTL.call(nativeEncoder, OPUS_SET_COMPLEXITY_REQUEST, OPUS_COMPLEXITY);
+  }
+}
 
 function createMusicManager({
   allowedHosts,
@@ -244,7 +255,7 @@ function createMusicManager({
         inputType: StreamType.Raw,
         inlineVolume: true
       });
-      resource.encoder?.setBitrate(OPUS_BITRATE);
+      configureOpusEncoder(resource.encoder);
       resource.volume.setVolume(queue.volume / 100);
       queue.currentResource = resource;
       queue.player.play(resource);
@@ -370,4 +381,4 @@ function createMusicManager({
   return { addTrack, addTracks, removeTrack, getQueue, queues, setAutoplay, setLoopMode, setVolume, skip, stop, events };
 }
 
-module.exports = { createMusicManager, MAX_QUEUE_SIZE };
+module.exports = { createMusicManager, configureOpusEncoder, MAX_QUEUE_SIZE };
