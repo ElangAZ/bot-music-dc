@@ -5,7 +5,7 @@
   "description": "Discord music bot Ada Wong with per-server queues and a local dashboard.",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js",
+    "start": "node --max-http-header-size=32768 src/index.js",
     "deploy": "node src/deploy-commands.js",
     "test": "node --test",
     "postinstall": "node -e \"try { require('ffmpeg-static'); } catch(e){}\""
