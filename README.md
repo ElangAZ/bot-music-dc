@@ -44,32 +44,26 @@ Dashboard status tersedia di `http://127.0.0.1:3000`. Untuk memakai panel pengat
 - `/autoplay aktif:<true|false>` — mengulang lagu terakhir ketika antrean habis.
 - `/loop mode:<off|track|queue>` — loop mati, satu lagu, atau seluruh antrean. Default server baru: `queue`.
 - `/247 aktif:<true|false>` — menyimpan voice channel untuk dicoba sambungkan kembali saat bot restart.
-- `/spotify url:<link>` — putar playlist/album/track Spotify *(butuh `SPOTIFY_CLIENT_ID` & `SPOTIFY_CLIENT_SECRET` di `.env`)*.
+- `/spotify url:<link>` — putar playlist/album/track Spotify *(playlist & album publik langsung didukung).*
 - Prefix chat: `mp`, `m`, `sp`, `ml`, `mpause`, `mresume`, `mskip`, `mn`, `mstop`, `mnp`, `mqueue`, `mq`, `mhelp`, `mh`.
 
 ### SoundCloud
 
 Putar track atau playlist/mix SoundCloud publik dengan mengirim `mp <link>` atau memakai `/play` lalu menempel link pada opsi `query`. Link pendek SoundCloud juga didukung. Maksimal 100 track dari playlist ditambahkan ke antrean.
 
-### Spotify (opsional, untuk playlist & album)
+### Spotify (playlist, album, dan track publik)
 
-1. Buka [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) → **Create App**
-2. Di app, tab **Settings** → salin **Client ID** dan **Client Secret**
-3. Isi di `.env`:
+Playlist, album, dan track Spotify publik dapat diputar langsung tanpa konfigurasi tambahan (mendukung link `open.spotify.com`, `spotify.link` / `spoti.fi`, maupun URI `spotify:playlist:...`, maksimal 100 lagu per playlist):
 
-   ```env
-   SPOTIFY_CLIENT_ID=xxxxxx
-   SPOTIFY_CLIENT_SECRET=yyyyyy
-   ```
+- `mp https://open.spotify.com/playlist/xxxx` → putar seluruh playlist (maks 100 lagu)
+- `mp https://open.spotify.com/album/xxxx` → putar album
+- `mp https://open.spotify.com/track/xxxx` → putar track
+- `/spotify url:<link>` → sama, via slash command
+- `sp https://open.spotify.com/playlist/xxxx` → prefix cepat
 
-4. Restart bot. Setelah itu:
-   - `mp https://open.spotify.com/playlist/xxxx` → putar seluruh playlist (maks 100 lagu)
-   - `mp https://open.spotify.com/album/xxxx` → putar album
-   - `mp https://open.spotify.com/track/xxxx` → putar track
-   - `/spotify url:<link>` → sama, via slash command
-   - `sp https://open.spotify.com/playlist/xxxx` → prefix cepat
+Secara opsional, Anda dapat mengisi `SPOTIFY_CLIENT_ID` dan `SPOTIFY_CLIENT_SECRET` di `.env` dari [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard); jika Spotify Web API tidak tersedia atau menolak akses, bot otomatis mengambil metadata playlist/album dari halaman embed publik Spotify.
 
-Audio diputar lewat YouTube (bukan stream Spotify langsung) karena Spotify tidak menyediakan stream audio publik untuk pemutaran ulang. Tanpa credentials, bot hanya bisa putar link track Spotify via oEmbed (fallback).
+Audio diputar lewat YouTube (bukan stream Spotify langsung) karena Spotify tidak menyediakan stream audio publik untuk pemutaran ulang.
 
 ### Playlist YouTube (opsional, butuh API key)
 

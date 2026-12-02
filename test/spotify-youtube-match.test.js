@@ -7,7 +7,10 @@ const {
   extractSpotifyEmbedCollectionTracks,
   extractSpotifyEmbedMetadata,
   findSpotifyYouTubeMatch,
-  getSpotifyYouTubeMatch
+  getSpotifyYouTubeMatch,
+  isSpotifyInput,
+  parseSpotifyTarget,
+  resolveSpotify
 } = require("../src/audio-source");
 
 test("resolves Spotify embed playlist entries in order when API track access is unavailable", () => {
@@ -182,4 +185,155 @@ test("retries Spotify searches with normalized artist separators when the first 
   assert.equal(queries.length, 2);
   assert.equal(queries[1], "Rizky Febian Ziva Magnolya Terlukis Indah official audio");
   assert.equal(match.url, "https://youtube.com/watch?v=matching");
+});
+
+test("parses Spotify URIs, user playlist URLs, embed URLs, and short links", () => {
+  assert.deepEqual(parseSpotifyTarget("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"), {
+    type: "playlist",
+    id: "37i9dQZF1DXcBWIGoYBM5M",
+    canonicalUrl: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+  });
+  assert.deepEqual(
+    parseSpotifyTarget("<https://open.spotify.com/user/spotify/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc>"),
+    {
+      type: "playlist",
+      id: "37i9dQZF1DXcBWIGoYBM5M",
+      canonicalUrl: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+    }
+  );
+  assert.deepEqual(parseSpotifyTarget("https://open.spotify.com/embed/playlist/abc123"), {
+    type: "playlist",
+    id: "abc123",
+    canonicalUrl: "https://open.spotify.com/playlist/abc123"
+  });
+  assert.equal(isSpotifyInput("https://spotify.link/abc123"), true);
+  assert.equal(isSpotifyInput("https://spoti.fi/abc123"), true);
+  assert.equal(isSpotifyInput("spotify:playlist:abc123"), true);
+  assert.equal(isSpotifyInput("search spotify playlist vibes"), false);
+});
+
+test("extracts playlist cover art and cleans NBSP artist separators from embed data", () => {
+  const html = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: {
+      pageProps: {
+        state: {
+          data: {
+            entity: {
+              type: "playlist",
+              name: "Chill Mix",
+              id: "chill123",
+              coverArt: {
+                sources: [{ url: "https://image-cdn.spotifycdn.com/cover.jpg" }]
+              },
+              trackList: [
+                {
+                  entityType: "track",
+                  uri: "spotify:track:t1",
+                  title: "Moments",
+                  subtitle: "Klemsis,\u00a0Aboueb",
+                  duration: 120000,
+                  isPlayable: true
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  })}</script>`;
+
+  const tracks = extractSpotifyEmbedCollectionTracks(html, "https://open.spotify.com/playlist/chill123", "tester");
+  assert.equal(tracks.length, 1);
+  assert.equal(tracks[0].artist, "Klemsis, Aboueb");
+  assert.equal(tracks[0].title, "Klemsis, Aboueb - Moments");
+  assert.equal(tracks[0].thumbnail, "https://image-cdn.spotifycdn.com/cover.jpg");
+});
+
+test("resolves spotify.link short links and Spotify URIs via embed playlist fallback", async () => {
+  const embedHtml = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: {
+      pageProps: {
+        state: {
+          data: {
+            entity: {
+              type: "playlist",
+              name: "Short Link Playlist",
+              id: "pl123",
+              trackList: [
+                {
+                  entityType: "track",
+                  uri: "spotify:track:tr1",
+                  title: "Song One",
+                  subtitle: "Artist A",
+                  duration: 180000,
+                  isPlayable: true
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  })}</script>`;
+
+  const seenUrls = [];
+  const fakeFetch = async (url) => {
+    seenUrls.push(String(url));
+    if (String(url).startsWith("https://spotify.link/")) {
+      return {
+        ok: true,
+        url: "https://open.spotify.com/playlist/pl123?si=xyz",
+        body: { cancel: async () => {} }
+      };
+    }
+    if (String(url).startsWith("https://api.spotify.com/")) {
+      return { ok: false, status: 403, text: async () => "Forbidden" };
+    }
+    if (String(url) === "https://open.spotify.com/embed/playlist/pl123") {
+      return { ok: true, text: async () => embedHtml };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const fromShort = await resolveSpotify("https://spotify.link/demo", "tester", {
+    fetchImpl: fakeFetch,
+    getToken: async () => "fake-token"
+  });
+  assert.equal(fromShort.length, 1);
+  assert.equal(fromShort[0].playlistTitle, "Short Link Playlist");
+  assert.equal(fromShort[0].isPlaylist, true);
+
+  const fromUri = await resolveSpotify("spotify:playlist:pl123", "tester", {
+    fetchImpl: fakeFetch,
+    getToken: async () => "fake-token"
+  });
+  assert.equal(fromUri.length, 1);
+  assert.equal(fromUri[0].title, "Artist A - Song One");
+  assert.ok(seenUrls.includes("https://open.spotify.com/embed/playlist/pl123"));
+});
+
+test("continues searching alternate queries when a Spotify YouTube search attempt fails", async () => {
+  const track = {
+    title: "Artist - Song",
+    trackName: "Song",
+    artist: "Artist",
+    query: "Artist Song official audio",
+    duration: 200
+  };
+  let calls = 0;
+  const match = await findSpotifyYouTubeMatch(track, async () => {
+    calls += 1;
+    if (calls === 1) throw "http status: 302";
+    return {
+      videos: [{
+        title: "Artist - Song (Official Audio)",
+        author: { name: "Artist" },
+        seconds: 200,
+        url: "https://youtube.com/watch?v=ok"
+      }]
+    };
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(match?.url, "https://youtube.com/watch?v=ok");
 });

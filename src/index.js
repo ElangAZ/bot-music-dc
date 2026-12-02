@@ -100,7 +100,7 @@ function formatQueueAddedMessage(tracks, count = tracks.length) {
     return `✅ **${firstTrack.title}** ditambahkan ke antrean.`;
   }
   if (firstTrack?.isPlaylist) {
-    return `✅ **${count} lagu** dari playlist **${firstTrack.playlistTitle || "YouTube Playlist"}** ditambahkan ke antrean.`;
+    return `✅ **${count} lagu** dari playlist **${firstTrack.playlistTitle || "Playlist"}** ditambahkan ke antrean.`;
   }
   return `✅ **${count} lagu** ditambahkan ke antrean.`;
 }
@@ -192,8 +192,8 @@ function createMusicCard(statusTitle, track, queue, guild) {
   const playlistLines = [];
   if (track.isPlaylist) {
     const label = track.playlistUrl
-      ? `[${track.playlistTitle || "YouTube Playlist"}](${track.playlistUrl})`
-      : `**${track.playlistTitle || "YouTube Playlist"}**`;
+      ? `[${track.playlistTitle || "Playlist"}](${track.playlistUrl})`
+      : `**${track.playlistTitle || "Playlist"}**`;
     const pos = track.playlistIndex ? ` • lagu ke-${track.playlistIndex}` : "";
     const total = track.playlistTotal ? ` • **${track.playlistTotal} lagu**` : "";
     playlistLines.push(`• 📃 Playlist: ${label}${pos}${total}`);
@@ -280,13 +280,11 @@ function createHelpEmbed() {
         ].join("\n")
       },
       {
-        name: "📃 Tutorial: putar playlist YouTube",
+        name: "📃 Tutorial: putar playlist Spotify & YouTube",
         value: [
-          "1. Salin link playlist YouTube (bukan link satu video).",
-          "2. Jalankan `/play`, lalu tempel link ke opsi `query`.",
-          "   Atau salin command prefix ini dan ganti ID playlist:",
-          "`mp https://www.youtube.com/playlist?list=ID_PLAYLIST_KAMU`",
-          "Maksimal 100 lagu per playlist. Agar semua video terbaca, pastikan `YOUTUBE_API_KEY` sudah diatur di hosting."
+          "• **Spotify**: tempel link playlist/album/track (`open.spotify.com`, `spotify.link`, atau `spotify:playlist:...`) lewat `/play`, `/spotify`, `mp <link>`, atau `sp <link>`.",
+          "• **YouTube**: salin link playlist (`https://www.youtube.com/playlist?list=...`), lalu jalankan `/play` atau `mp <link>`.",
+          "Maksimal 100 lagu per playlist. Untuk playlist YouTube agar semua video terbaca, pastikan `YOUTUBE_API_KEY` diatur di hosting."
         ].join("\n")
       }
     )
@@ -958,10 +956,17 @@ client.on(Events.MessageCreate, async (message) => {
   }
 
   // sp / splay / spot (Putar link playlist/album/track Spotify)
-  if (lower.startsWith("sp ") || lower.startsWith("splay ") || lower.startsWith("spot ") || lower === "sp") {
+  if (
+    lower.startsWith("sp ") ||
+    lower.startsWith("splay ") ||
+    lower.startsWith("spot ") ||
+    lower === "sp" ||
+    lower === "splay" ||
+    lower === "spot"
+  ) {
     const url = content.replace(/^s(play|pot|p)\s*/i, "").trim();
     if (!url) {
-      return message.reply("Gunakan: `sp <link Spotify>` (contoh: `sp https://open.spotify.com/playlist/xxxxxx`)\nButuh `SPOTIFY_CLIENT_ID` & `SPOTIFY_CLIENT_SECRET` di `.env` untuk playlist/album.");
+      return message.reply("Gunakan: `sp <link Spotify>` (contoh: `sp https://open.spotify.com/playlist/xxxxxx`)");
     }
     return executePlay(
       url,

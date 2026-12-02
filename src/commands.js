@@ -85,7 +85,7 @@ const commands = [
     .setDescription("Menampilkan daftar perintah dan panduan bot Millea"),
   new SlashCommandBuilder()
     .setName("spotify")
-    .setDescription("Putar playlist/album/track Spotify (butuh SPOTIFY_CLIENT_ID & SECRET di .env)")
+    .setDescription("Putar playlist, album, atau track Spotify")
     .addStringOption((option) => option
       .setName("url")
       .setDescription("Link playlist/album/track Spotify")

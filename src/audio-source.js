@@ -394,6 +394,88 @@ function extractSpotifyEmbedMetadata(html) {
   };
 }
 
+function isSpotifyShortHost(hostname = "") {
+  const lower = hostname.toLowerCase().replace(/\.$/, "");
+  return lower === "spotify.link" || lower === "spoti.fi";
+}
+
+function isSpotifyHost(hostname = "") {
+  const lower = hostname.toLowerCase().replace(/\.$/, "");
+  return lower === "spotify.com" || lower.endsWith(".spotify.com") || isSpotifyShortHost(lower);
+}
+
+function stripWrappedUrl(value = "") {
+  const trimmed = String(value || "").trim();
+  return trimmed.startsWith("<") && trimmed.endsWith(">")
+    ? trimmed.slice(1, -1).trim()
+    : trimmed;
+}
+
+function parseSpotifyTarget(input) {
+  const cleaned = stripWrappedUrl(input);
+  const uriMatch = cleaned.match(/^spotify:(playlist|album|track|episode|show):([a-zA-Z0-9]+)$/i);
+  if (uriMatch) {
+    const type = uriMatch[1].toLowerCase();
+    const id = uriMatch[2];
+    return {
+      type,
+      id,
+      canonicalUrl: `https://open.spotify.com/${type}/${id}`
+    };
+  }
+
+  const urlMatch = cleaned.match(
+    /open\.spotify\.com\/(?:intl-[\w-]+\/)?(?:embed\/)?(?:user\/[^/?#]+\/)?(playlist|album|track|episode|show)\/([a-zA-Z0-9]+)/i
+  );
+  if (urlMatch) {
+    const type = urlMatch[1].toLowerCase();
+    const id = urlMatch[2];
+    return {
+      type,
+      id,
+      canonicalUrl: `https://open.spotify.com/${type}/${id}`
+    };
+  }
+
+  return null;
+}
+
+async function resolveSpotifyShortUrl(url, fetchImpl = fetch) {
+  const cleaned = stripWrappedUrl(url);
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return cleaned;
+  }
+
+  if (!isSpotifyShortHost(parsed.hostname)) return cleaned;
+
+  const response = await fetchImpl(cleaned, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(8000)
+  });
+  await response.body?.cancel();
+  if (!response.ok) {
+    throw new Error(`Link pendek Spotify gagal dibuka (${response.status}).`);
+  }
+  const resolved = response.url || cleaned;
+  const resolvedHost = new URL(resolved).hostname;
+  if (!isSpotifyHost(resolvedHost) || isSpotifyShortHost(resolvedHost)) {
+    throw new Error("Link pendek Spotify tidak mengarah ke halaman Spotify yang valid.");
+  }
+  return resolved;
+}
+
+function extractSpotifyEmbedCover(entity) {
+  return (
+    entity?.coverArt?.sources?.[0]?.url ||
+    entity?.visualIdentity?.image?.[1]?.url ||
+    entity?.visualIdentity?.image?.[0]?.url ||
+    null
+  );
+}
+
 function extractSpotifyEmbedCollectionTracks(html, url, requester) {
   const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
   if (!match) return [];
@@ -402,13 +484,14 @@ function extractSpotifyEmbedCollectionTracks(html, url, requester) {
   const entity = root.props?.pageProps?.state?.data?.entity;
   if (!["playlist", "album"].includes(entity?.type) || !Array.isArray(entity.trackList)) return [];
 
-  const urlMatch = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
-  const collectionType = urlMatch?.[1]?.toLowerCase() || entity.type;
-  const collectionId = urlMatch?.[2] || entity.id;
+  const target = parseSpotifyTarget(url);
+  const collectionType = target?.type || entity.type;
+  const collectionId = target?.id || entity.id;
   const playlistTitle = entity.name || entity.title || (collectionType === "album" ? "Spotify Album" : "Spotify Playlist");
   const playlistUrl = collectionId
     ? `https://open.spotify.com/${collectionType}/${collectionId}`
     : url;
+  const coverThumbnail = extractSpotifyEmbedCover(entity);
   const entries = entity.trackList
     .filter((entry) => entry?.entityType === "track" && entry.isPlayable !== false && entry.title)
     .slice(0, 100);
@@ -417,7 +500,8 @@ function extractSpotifyEmbedCollectionTracks(html, url, requester) {
 
   return entries.map((entry, index) => {
     const trackId = entry.uri?.match(/^spotify:track:([a-zA-Z0-9]+)$/)?.[1];
-    const artist = entry.subtitle || "";
+    const rawArtist = entry.subtitle || (entry.artists || []).map((a) => a.name).filter(Boolean).join(", ");
+    const artist = String(rawArtist || "").replace(/\u00a0/g, " ").trim();
     const duration = Math.floor((Number(entry.duration) || 0) / 1000);
     return {
       title: artist ? `${artist} - ${entry.title}` : entry.title,
@@ -428,7 +512,7 @@ function extractSpotifyEmbedCollectionTracks(html, url, requester) {
       url: trackId ? `https://open.spotify.com/track/${trackId}` : playlistUrl,
       duration,
       durationFormatted: formatDuration(duration),
-      thumbnail: null,
+      thumbnail: coverThumbnail,
       requester,
       isPlaylist: true,
       playlistTitle,
@@ -440,24 +524,24 @@ function extractSpotifyEmbedCollectionTracks(html, url, requester) {
   });
 }
 
-async function getSpotifyEmbedCollectionTracks(url, requester) {
-  const match = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
-  if (!match) return [];
+async function getSpotifyEmbedCollectionTracks(url, requester, fetchImpl = fetch) {
+  const target = parseSpotifyTarget(url);
+  if (!target || !["playlist", "album"].includes(target.type)) return [];
 
-  const response = await fetch(`https://open.spotify.com/embed/${match[1].toLowerCase()}/${match[2]}`, {
+  const response = await fetchImpl(`https://open.spotify.com/embed/${target.type}/${target.id}`, {
     signal: AbortSignal.timeout(8000)
   });
   if (!response.ok) {
     throw new Error(`Spotify embed playlist metadata gagal (${response.status}).`);
   }
-  return extractSpotifyEmbedCollectionTracks(await response.text(), url, requester);
+  return extractSpotifyEmbedCollectionTracks(await response.text(), target.canonicalUrl, requester);
 }
 
-async function getSpotifyEmbedMetadata(url) {
-  const match = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?track\/([a-zA-Z0-9]+)/i);
-  if (!match) return null;
+async function getSpotifyEmbedMetadata(url, fetchImpl = fetch) {
+  const target = parseSpotifyTarget(url);
+  if (!target || target.type !== "track") return null;
 
-  const response = await fetch(`https://open.spotify.com/embed/track/${match[1]}`, {
+  const response = await fetchImpl(`https://open.spotify.com/embed/track/${target.id}`, {
     signal: AbortSignal.timeout(8000)
   });
   if (!response.ok) {
@@ -552,12 +636,62 @@ function getSpotifyYouTubeSearchQueries(track) {
   return [...new Map(queries.map((query) => [query.toLowerCase(), query])).values()];
 }
 
+async function searchYouTubeWithApi(query) {
+  if (!config.youtubeApiKey) return { videos: [] };
+  const searchUrl = new URL("https://www.googleapis.com/youtube/v3/search");
+  searchUrl.searchParams.set("part", "snippet");
+  searchUrl.searchParams.set("type", "video");
+  searchUrl.searchParams.set("maxResults", "5");
+  searchUrl.searchParams.set("q", query);
+  searchUrl.searchParams.set("key", config.youtubeApiKey);
+
+  const response = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
+  if (!response.ok) return { videos: [] };
+
+  const json = await response.json();
+  const items = (json.items || []).filter((item) => item?.id?.videoId);
+  const details = await getYouTubeVideoDetails(items.map((item) => item.id.videoId));
+
+  return {
+    videos: items.map((item) => {
+      const videoId = item.id.videoId;
+      const detail = details.get(videoId);
+      const thumbnails = item.snippet?.thumbnails || {};
+      return {
+        title: detail?.title || item.snippet?.title || query,
+        author: { name: item.snippet?.channelTitle || "" },
+        seconds: detail?.seconds || 0,
+        timestamp: detail?.durationFormatted || "00:00",
+        thumbnail: detail?.thumbnail || thumbnails.high?.url || thumbnails.default?.url || null,
+        url: `https://www.youtube.com/watch?v=${videoId}`
+      };
+    })
+  };
+}
+
 async function findSpotifyYouTubeMatch(track, search = ytSearch) {
-  for (const query of getSpotifyYouTubeSearchQueries(track)) {
-    const results = await search(query);
-    const match = getSpotifyYouTubeMatch(results?.videos, track);
-    if (match) return match;
+  const queries = getSpotifyYouTubeSearchQueries(track);
+  for (const query of queries) {
+    try {
+      const results = await search(query);
+      const match = getSpotifyYouTubeMatch(results?.videos, track);
+      if (match) return match;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn(`Pencarian YouTube untuk "${query}" gagal:`, msg);
+    }
   }
+
+  if (search === ytSearch && config.youtubeApiKey && queries.length > 0) {
+    try {
+      const apiResults = await searchYouTubeWithApi(queries[0]);
+      const match = getSpotifyYouTubeMatch(apiResults?.videos, track);
+      if (match) return match;
+    } catch (error) {
+      console.warn("YouTube Data API fallback search gagal:", error.message);
+    }
+  }
+
   return null;
 }
 
@@ -930,21 +1064,62 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
   return null;
 }
 
+function isSpotifyInput(value = "") {
+  const cleaned = stripWrappedUrl(value);
+  if (/^spotify:(playlist|album|track|episode|show):[a-zA-Z0-9]+$/i.test(cleaned)) {
+    return true;
+  }
+  try {
+    return isSpotifyHost(new URL(cleaned).hostname);
+  } catch {
+    return false;
+  }
+}
+
+function mapSpotifyApiTrack(t, requester, fallbackThumbnail = null, playlistMeta = null) {
+  const title = t.name || "Spotify Track";
+  const artist = (t.artists || []).map((a) => a.name).filter(Boolean).join(" & ") || "Unknown";
+  const sec = Math.floor((t.duration_ms || 0) / 1000);
+  const track = {
+    title: `${artist} - ${title}`,
+    trackName: title,
+    query: `${artist} ${title} official audio`,
+    artist,
+    artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
+    source: "spotify",
+    url: `https://open.spotify.com/track/${t.id}`,
+    duration: sec,
+    durationFormatted: formatDuration(sec),
+    thumbnail: (t.album?.images || [])[0]?.url || fallbackThumbnail || null,
+    requester
+  };
+  if (playlistMeta) {
+    track.isPlaylist = true;
+    track.playlistTitle = playlistMeta.title;
+    track.playlistUrl = playlistMeta.url;
+    track.playlistIndex = playlistMeta.index;
+    track.playlistTotal = playlistMeta.total;
+    track.playlistAdded = playlistMeta.added;
+  }
+  return track;
+}
+
 /**
- * Resolves Spotify link (track/album/playlist) via Spotify Web API, fallback oEmbed.
- * Butuh SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET di .env untuk playlist/album/track.
- * Tanpa credentials, hanya track via oEmbed yang bisa (fallback).
+ * Resolves Spotify link (track/album/playlist/short link/URI) via Spotify Web API,
+ * public embed playlist/album metadata, and oEmbed fallback.
  */
-async function resolveSpotify(url, requester) {
-  if (config.spotifyClientId && config.spotifyClientSecret) {
+async function resolveSpotify(url, requester, { fetchImpl = fetch, getToken = getSpotifyAccessToken } = {}) {
+  const resolvedUrl = await resolveSpotifyShortUrl(url, fetchImpl);
+  const target = parseSpotifyTarget(resolvedUrl);
+  const canonicalUrl = target?.canonicalUrl || resolvedUrl;
+
+  if (config.spotifyClientId && config.spotifyClientSecret && target) {
     try {
-      const token = await getSpotifyAccessToken();
-      const m = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album|track|episode|show)\/([a-zA-Z0-9]+)/i);
-      const type = m ? m[1].toLowerCase() : null;
-      const id = m ? m[2] : null;
+      const token = await getToken();
+      const { type, id } = target;
 
       if (type === "playlist" && id) {
-        const plRes = await fetch(`https://api.spotify.com/v1/playlists/${id}?limit=100`, {
+        const plRes = await fetchImpl(`https://api.spotify.com/v1/playlists/${id}?limit=100`, {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(8000)
         });
@@ -953,30 +1128,39 @@ async function resolveSpotify(url, requester) {
           throw new Error(`Spotify playlist HTTP ${plRes.status}`);
         }
         const pl = await plRes.json();
-        const out = (pl.tracks?.items || []).filter((i) => i.track?.id).slice(0, 100).map((item) => {
-          const t = item.track;
-          const title = t.name || "Spotify Track";
-          const artist = (t.artists || []).map((a) => a.name).join(" & ") || "Unknown";
-          const sec = Math.floor((t.duration_ms || 0) / 1000);
-          return {
-            title: `${artist} - ${title}`,
-            trackName: title,
-            query: `${artist} ${title} official audio`,
-            artist,
-            artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
-            source: "spotify",
-            url: `https://open.spotify.com/track/${t.id}`,
-            duration: sec,
-            durationFormatted: formatDuration(sec),
-            thumbnail: (t.album?.images || [])[0]?.url || null,
-            requester
-          };
-        });
-        return out.length > 0 ? out : null;
+        const collection = pl.tracks || pl.items || {};
+        const rawItems = [...(collection.items || [])];
+        let nextUrl = collection.next || null;
+        while (nextUrl && rawItems.filter((i) => (i?.track || i?.item)?.id).length < 100) {
+          const nextRes = await fetchImpl(nextUrl, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(8000)
+          });
+          if (!nextRes.ok) break;
+          const nextPage = await nextRes.json();
+          rawItems.push(...(nextPage.items || []));
+          nextUrl = nextPage.next || null;
+        }
+
+        const playlistTitle = pl.name || "Spotify Playlist";
+        const coverThumbnail = (pl.images || [])[0]?.url || null;
+        const playable = rawItems
+          .map((item) => item?.track || item?.item)
+          .filter((t) => t?.id && t.is_playable !== false)
+          .slice(0, 100);
+        const total = Number(collection.total) || playable.length;
+        const out = playable.map((t, index) => mapSpotifyApiTrack(t, requester, coverThumbnail, {
+          title: playlistTitle,
+          url: canonicalUrl,
+          index: index + 1,
+          total,
+          added: playable.length
+        }));
+        if (out.length > 0) return out;
       }
 
       if (type === "album" && id) {
-        const alRes = await fetch(`https://api.spotify.com/v1/albums/${id}`, {
+        const alRes = await fetchImpl(`https://api.spotify.com/v1/albums/${id}`, {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(8000)
         });
@@ -985,29 +1169,22 @@ async function resolveSpotify(url, requester) {
           throw new Error(`Spotify album HTTP ${alRes.status}`);
         }
         const al = await alRes.json();
-        const out = (al.tracks?.items || []).filter((t) => t.id).map((t) => {
-          const title = t.name || "Spotify Track";
-          const artist = (t.artists || []).map((a) => a.name).join(" & ") || "Unknown";
-          const sec = Math.floor((t.duration_ms || 0) / 1000);
-          return {
-            title: `${artist} - ${title}`,
-            trackName: title,
-            query: `${artist} ${title} official audio`,
-            artist,
-            artistId: (t.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
-            source: "spotify",
-            url: `https://open.spotify.com/track/${t.id}`,
-            duration: sec,
-            durationFormatted: formatDuration(sec),
-            thumbnail: (al.images || [])[0]?.url || null,
-            requester
-          };
-        });
-        return out.length > 0 ? out : null;
+        const albumTitle = al.name || "Spotify Album";
+        const coverThumbnail = (al.images || [])[0]?.url || null;
+        const playable = (al.tracks?.items || []).filter((t) => t?.id).slice(0, 100);
+        const total = Number(al.tracks?.total) || playable.length;
+        const out = playable.map((t, index) => mapSpotifyApiTrack(t, requester, coverThumbnail, {
+          title: albumTitle,
+          url: canonicalUrl,
+          index: index + 1,
+          total,
+          added: playable.length
+        }));
+        if (out.length > 0) return out;
       }
 
       if (type === "track" && id) {
-        const trRes = await fetch(`https://api.spotify.com/v1/tracks/${id}`, {
+        const trRes = await fetchImpl(`https://api.spotify.com/v1/tracks/${id}`, {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(8000)
         });
@@ -1016,32 +1193,16 @@ async function resolveSpotify(url, requester) {
           throw new Error(`Spotify track HTTP ${trRes.status}`);
         }
         const tr = await trRes.json();
-        const title = tr.name || "Spotify Track";
-        const artist = (tr.artists || []).map((a) => a.name).join(" & ") || "Unknown";
-        const sec = Math.floor((tr.duration_ms || 0) / 1000);
-        return [{
-          title: `${artist} - ${title}`,
-          trackName: title,
-          query: `${artist} ${title} official audio`,
-          artist,
-          artistId: (tr.artists || [])[0]?.uri?.replace(/^spotify:artist:/, "") || null,
-          source: "spotify",
-          url: `https://open.spotify.com/track/${tr.id}`,
-          duration: sec,
-          durationFormatted: formatDuration(sec),
-          thumbnail: (tr.album?.images || [])[0]?.url || null,
-          requester
-        }];
+        return [mapSpotifyApiTrack(tr, requester)];
       }
     } catch (err) {
-      console.warn("Spotify Web API gagal, coba oEmbed:", err.message);
+      console.warn("Spotify Web API gagal, coba embed/oEmbed:", err.message);
     }
   }
 
-  const collectionMatch = url.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album)\//i);
-  if (collectionMatch) {
+  if (target && ["playlist", "album"].includes(target.type)) {
     try {
-      const tracks = await getSpotifyEmbedCollectionTracks(url, requester);
+      const tracks = await getSpotifyEmbedCollectionTracks(canonicalUrl, requester, fetchImpl);
       if (tracks.length > 0) return tracks;
     } catch (error) {
       console.warn("Spotify embed collection metadata gagal:", error.message);
@@ -1051,7 +1212,7 @@ async function resolveSpotify(url, requester) {
 
   // Fallback: oEmbed (hanya track, tanpa credentials juga bisa)
   try {
-    const oembedRes = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, {
+    const oembedRes = await fetchImpl(`https://open.spotify.com/oembed?url=${encodeURIComponent(canonicalUrl)}`, {
       signal: AbortSignal.timeout(5000)
     });
     if (oembedRes.ok) {
@@ -1059,7 +1220,7 @@ async function resolveSpotify(url, requester) {
       const rawTitle = data.title || "Spotify Track";
       let spotifyMetadata = null;
       try {
-        spotifyMetadata = await getSpotifyEmbedMetadata(url);
+        spotifyMetadata = await getSpotifyEmbedMetadata(canonicalUrl, fetchImpl);
       } catch (error) {
         console.warn("Spotify embed metadata gagal:", error.message);
       }
@@ -1074,7 +1235,7 @@ async function resolveSpotify(url, requester) {
         query: `${artist ? `${artist} ` : ""}${trackName} official audio`,
         artist,
         source: "spotify",
-        url,
+        url: canonicalUrl,
         duration: sec,
         durationFormatted: formatDuration(sec),
         thumbnail,
@@ -1208,7 +1369,7 @@ async function searchTracks(query, requester = null) {
  * Resolve query/URL into track objects
  */
 async function resolveTracks(query, allowedHosts = [], requester = null) {
-  const trimmed = query.trim();
+  const trimmed = stripWrappedUrl(query);
 
   // Playlist diprioritaskan agar link video yang menyertakan list= memasukkan antrean playlist.
   if (extractYouTubePlaylistId(trimmed)) {
@@ -1248,14 +1409,12 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
     }];
   }
 
-  // 2. Cek Spotify link (playlist/album/track; dengan credentials di .env lebih lengkap)
-  if (trimmed.includes("spotify.com") || trimmed.startsWith("spotify:")) {
+  // 2. Cek Spotify link (playlist/album/track, short link spotify.link/spoti.fi, atau URI spotify:...)
+  if (isSpotifyInput(trimmed)) {
     const spResult = await resolveSpotify(trimmed, requester);
     if (spResult && spResult.length > 0) return spResult;
-    // Spotify gagal diresolve (403/privat/Development mode) -> jangan lanjut ke direct URL
     throw new Error(
-      "Tidak dapat mengakses playlist/track Spotify ini. Pastikan app Spotify sudah Production mode, " +
-      "atau playlist tidak privat. (Detail: endpoint Spotify menolak akses saat ini.)"
+      "Tidak dapat memuat playlist/track Spotify ini. Pastikan link valid dan playlist bersifat publik."
     );
   }
 
@@ -1530,6 +1689,9 @@ module.exports = {
   fetchLyrics,
   searchTracks,
   getSpotifyAccessToken,
+  parseSpotifyTarget,
+  isSpotifyInput,
+  resolveSpotifyShortUrl,
   extractSpotifyEmbedCollectionTracks,
   getSpotifyEmbedCollectionTracks,
   extractSpotifyEmbedMetadata,
