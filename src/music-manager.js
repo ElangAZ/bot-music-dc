@@ -8,7 +8,7 @@ const {
 const { EventEmitter } = require("node:events");
 const { spawn, execSync } = require("node:child_process");
 const fs = require("node:fs");
-const { PassThrough } = require("node:stream");
+const { PassThrough, Transform } = require("node:stream");
 const staticFfmpeg = require("ffmpeg-static");
 const { openAudioStream, preResolveTrack, getAutoplayRecommendation } = require("./audio-source");
 
@@ -41,9 +41,67 @@ const MAX_QUEUE_SIZE = 100;
 const MAX_PLAYED_URLS = 500;
 const OPUS_BITRATE = 64_000;
 const OPUS_SET_COMPLEXITY_REQUEST = 4010;
-const OPUS_COMPLEXITY = 6;
-// Two seconds of 48 kHz, stereo, 16-bit PCM.
-const PCM_BUFFER_HIGH_WATER_MARK = 48_000 * 4 * 2;
+const OPUS_COMPLEXITY = 3;
+// Five seconds of 48 kHz, stereo, 16-bit PCM to absorb network/CPU jitter.
+const PCM_BUFFER_HIGH_WATER_MARK = 48_000 * 4 * 5;
+const BACKGROUND_PREFETCH_DELAY_MS = 5_000;
+
+class FastPcmVolumeTransform extends Transform {
+  constructor(volume = 1) {
+    super({ highWaterMark: 64 * 1024 });
+    this.volume = volume;
+    this._carry = null;
+  }
+
+  setVolume(volume) {
+    this.volume = volume;
+  }
+
+  _transform(chunk, _encoding, done) {
+    const vol = this.volume;
+    if (vol === 1 && !this._carry) {
+      this.push(chunk);
+      return done();
+    }
+
+    if (this._carry) {
+      chunk = Buffer.concat([this._carry, chunk]);
+      this._carry = null;
+    }
+
+    if (chunk.length < 2) {
+      this._carry = chunk;
+      return done();
+    }
+
+    if ((chunk.length & 1) !== 0) {
+      this._carry = Buffer.from([chunk[chunk.length - 1]]);
+      chunk = chunk.subarray(0, chunk.length - 1);
+    }
+
+    if (vol === 1) {
+      this.push(chunk);
+      return done();
+    }
+
+    const out = Buffer.allocUnsafe(chunk.length);
+    for (let i = 0; i < chunk.length; i += 2) {
+      let sample = ((chunk[i + 1] << 24) >> 16) | chunk[i];
+      sample = (sample * vol) | 0;
+      if (sample > 32767) sample = 32767;
+      else if (sample < -32768) sample = -32768;
+      out[i] = sample & 0xff;
+      out[i + 1] = (sample >> 8) & 0xff;
+    }
+    this.push(out);
+    return done();
+  }
+
+  _destroy(err, cb) {
+    this._carry = null;
+    super._destroy(err, cb);
+  }
+}
 
 function configureOpusEncoder(encoder) {
   encoder?.setBitrate?.(OPUS_BITRATE);
@@ -102,6 +160,7 @@ function createMusicManager({
       audioStream: null,
       process: null,
       pcmBuffer: null,
+      volumeTransform: null,
       generation: 0,
       skipCurrent: false,
       stopRequested: false,
@@ -161,6 +220,8 @@ function createMusicManager({
       // ignore
     }
     queue.audioStream = null;
+    queue.volumeTransform?.destroy();
+    queue.volumeTransform = null;
     queue.pcmBuffer?.destroy();
     queue.pcmBuffer = null;
     if (!queue.process) return;
@@ -222,6 +283,8 @@ function createMusicManager({
         "-hide_banner",
         "-loglevel", "error",
         "-threads", "1",
+        "-analyzeduration", "500000",
+        "-probesize", "262144",
         ...(audio.inputUrl ? ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] : []),
         "-i", audio.inputUrl || "pipe:0",
         "-vn",
@@ -240,8 +303,10 @@ function createMusicManager({
       queue.process = process;
       queue.audioStream = audio.stream || null;
       const pcmBuffer = new PassThrough({ highWaterMark: PCM_BUFFER_HIGH_WATER_MARK });
+      const volumeTransform = new FastPcmVolumeTransform(queue.volume / 100);
       queue.pcmBuffer = pcmBuffer;
-      process.stdout.pipe(pcmBuffer);
+      queue.volumeTransform = volumeTransform;
+      process.stdout.pipe(pcmBuffer).pipe(volumeTransform);
 
       let stderr = "";
       process.stderr.setEncoding("utf8");
@@ -276,32 +341,33 @@ function createMusicManager({
         audio.stream.pipe(process.stdin);
       }
 
-      const resource = createAudioResource(pcmBuffer, {
+      const resource = createAudioResource(volumeTransform, {
         inputType: StreamType.Raw,
-        inlineVolume: true
+        inlineVolume: false
       });
       configureOpusEncoder(resource.encoder);
-      resource.volume.setVolume(queue.volume / 100);
+      resource.volume = volumeTransform;
       queue.currentResource = resource;
       queue.player.play(resource);
 
       events.emit("trackStart", { guildId, queue, track });
 
-      // Pre-resolve metadata YouTube lagu berikutnya di antrean agar jeda antar lagu minimal
-      if (queue.tracks.length > 0 && !queue.tracks[0].actualYtUrl) {
-        preResolveTrack(queue.tracks[0]).catch(() => {});
-      }
-
-      // Pre-fetch lagu Autoplay berikutnya di latar belakang (Background) agar transisi 0 delay
-      if (queue.autoplay && queue.tracks.length === 0) {
-        recommendAutoplay(track, queue.playedUrls)
-          .then((pre) => {
-            if (pre && generation === queue.generation) {
-              queue.preloadedAutoplay = pre;
-            }
-          })
-          .catch(() => {});
-      }
+      // Tunda background pre-resolve/autoplay agar tidak menumpuk dengan CPU spike awal pemutaran
+      setTimeout(() => {
+        if (generation !== queue.generation || queue.current !== track) return;
+        if (queue.tracks.length > 0 && !queue.tracks[0].actualYtUrl) {
+          preResolveTrack(queue.tracks[0]).catch(() => {});
+        }
+        if (queue.autoplay && queue.tracks.length === 0 && !queue.preloadedAutoplay) {
+          recommendAutoplay(track, queue.playedUrls)
+            .then((pre) => {
+              if (pre && generation === queue.generation) {
+                queue.preloadedAutoplay = pre;
+              }
+            })
+            .catch(() => {});
+        }
+      }, BACKGROUND_PREFETCH_DELAY_MS).unref();
     } catch (error) {
       if (generation !== queue.generation) return;
       logger.error(`[${guildId}] Tidak dapat memutar "${track.title}":`, error);
@@ -411,4 +477,4 @@ function createMusicManager({
   return { addTrack, addTracks, removeTrack, getQueue, queues, setAutoplay, setLoopMode, setVolume, skip, stop, events };
 }
 
-module.exports = { createMusicManager, configureOpusEncoder, MAX_QUEUE_SIZE };
+module.exports = { createMusicManager, configureOpusEncoder, FastPcmVolumeTransform, MAX_QUEUE_SIZE };

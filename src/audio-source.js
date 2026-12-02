@@ -1601,7 +1601,7 @@ async function getAutoplayRecommendation(lastTrack, playedUrls = new Set(), {
 
 const MAX_YT_MATCH_CACHE = 200;
 const YT_MATCH_CACHE_TTL_MS = 60 * 60 * 1000;
-const YTDL_STREAM_HIGH_WATER_MARK = 1 << 19; // 512 KiB buffer (~32s audio at 128kbps)
+const YTDL_STREAM_HIGH_WATER_MARK = 1 << 20; // 1 MiB buffer (~64s audio at 128kbps)
 const ytMatchCache = new Map();
 
 function getCachedYouTubeMatch(cacheKey) {

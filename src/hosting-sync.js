@@ -2,6 +2,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 
 const REPO_URL = "https://github.com/ElangAZ/bot-music-dc.git";
+const GITHUB_COMMIT_API = "https://api.github.com/repos/ElangAZ/bot-music-dc/commits/main";
 const SYNC_FLAG = "MILLEA_GIT_SYNCED";
 const SYNC_INTERVAL_MS = 60_000;
 const RESTART_EXIT_CODE = 75;
@@ -72,16 +73,47 @@ function runGitAsync(root, args) {
 
 function startHostingSyncWatcher(root, entry) {
   let syncInProgress = false;
+  let cachedLocalCommit = "";
+  let cachedEtag = "";
+  let tick = 0;
 
   console.log(`[hosting-sync] Pemantauan GitHub aktif (cek tiap ${SYNC_INTERVAL_MS / 1000} detik).`);
   setInterval(async () => {
     if (syncInProgress) return;
     syncInProgress = true;
+    tick += 1;
     try {
-      const localCommit = await runGitAsync(root, ["rev-parse", "HEAD"]);
-      const remoteLine = await runGitAsync(root, ["ls-remote", "origin", "refs/heads/main"]);
-      const remoteCommit = remoteLine.split(/\s+/)[0] || "";
-      if (!remoteCommit || localCommit === remoteCommit) return;
+      if (!cachedLocalCommit) {
+        cachedLocalCommit = await runGitAsync(root, ["rev-parse", "HEAD"]);
+      }
+
+      let remoteCommit = "";
+      try {
+        const headers = {
+          Accept: "application/vnd.github.sha",
+          "User-Agent": "millea-hosting-sync"
+        };
+        if (cachedEtag) headers["If-None-Match"] = cachedEtag;
+        const response = await fetch(GITHUB_COMMIT_API, {
+          headers,
+          signal: AbortSignal.timeout(8000)
+        });
+        if (response.status === 304) return;
+        if (response.ok) {
+          cachedEtag = response.headers.get("etag") || cachedEtag;
+          remoteCommit = (await response.text()).trim();
+        }
+      } catch {
+        // Fallback ke git ls-remote hanya jika API gagal
+      }
+
+      if (!remoteCommit) {
+        if (tick % 5 !== 0) return;
+        const remoteLine = await runGitAsync(root, ["ls-remote", "origin", "refs/heads/main"]);
+        remoteCommit = remoteLine.split(/\s+/)[0] || "";
+      }
+
+      if (!remoteCommit || cachedLocalCommit === remoteCommit) return;
 
       await runGitAsync(root, ["fetch", "origin", "main"]);
       await runGitAsync(root, ["checkout", "-B", "main", "origin/main"]);
@@ -93,7 +125,7 @@ function startHostingSyncWatcher(root, entry) {
     } finally {
       syncInProgress = false;
     }
-  }, SYNC_INTERVAL_MS);
+  }, SYNC_INTERVAL_MS).unref();
 }
 
 /**

@@ -342,7 +342,7 @@ test("continues searching alternate queries when a Spotify YouTube search attemp
 });
 
 test("caches matched YouTube URLs across pre-resolve and repeated track playback", async () => {
-  assert.equal(YTDL_STREAM_HIGH_WATER_MARK, 1 << 19);
+  assert.equal(YTDL_STREAM_HIGH_WATER_MARK, 1 << 20);
 
   let lookUps = 0;
   const fakeFinder = async () => {
