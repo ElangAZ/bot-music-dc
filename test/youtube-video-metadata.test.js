@@ -90,6 +90,49 @@ test("resolves playlist titles and durations from YouTube page metadata", async 
   }
 });
 
+test("resolves YouTube Music playlist links through the normal play resolver", async () => {
+  const playlistId = "PLHTYw29YMtzY";
+  const videoId = "abcdefghijk";
+  const pageData = {
+    metadata: {
+      playlistMetadataRenderer: { title: "RnB Collection" }
+    },
+    contents: [{
+      playlistVideoRenderer: {
+        videoId,
+        title: { runs: [{ text: "Playlist song" }] },
+        lengthText: { simpleText: "3:45" }
+      }
+    }]
+  };
+  const html = `<script>var ytInitialData = ${JSON.stringify(pageData)};</script>`;
+  global.fetch = async (input) => {
+    const url = new URL(input);
+    if (
+      url.pathname === "/youtube/v3/playlists" ||
+      url.pathname === "/youtube/v3/playlistItems" ||
+      url.pathname === "/youtube/v3/videos"
+    ) {
+      return { ok: false, status: 403, text: async () => "API unavailable" };
+    }
+    if (url.hostname === "www.youtube.com" && url.pathname === "/playlist") {
+      assert.equal(url.searchParams.get("list"), playlistId);
+      return { ok: true, text: async () => html };
+    }
+    throw new Error(`Unexpected request: ${url.href}`);
+  };
+
+  try {
+    const tracks = await resolveTracks(`https://music.youtube.com/playlist?list=${playlistId}`);
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].title, "Playlist song");
+    assert.equal(tracks[0].url, `https://www.youtube.com/watch?v=${videoId}`);
+    assert.equal(tracks[0].playlistTitle, "RnB Collection");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test("resolves playlist video metadata through the Data API", async () => {
   const playlistId = "PLabcdefghijk";
   const videoId = "abcdefghijk";
