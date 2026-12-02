@@ -1,10 +1,26 @@
+const https = require("node:https");
 const { Ytdl } = require("@distube/ytdl-core");
-const ytSearch = require("yt-search");
 const { Readable } = require("node:stream");
 const { validateAudioUrl, readConfig } = require("./config");
 
 const config = readConfig(process.env);
 
+const YOUTUBE_MAX_RESPONSE_HEADER_SIZE = 64 * 1024;
+
+function installYouTubeHeaderLimit(httpsModule) {
+  const originalRequest = httpsModule.request;
+  httpsModule.request = function requestWithYouTubeHeaderLimit(options, ...args) {
+    const hostname = options?.hostname || options?.host;
+    if (hostname === "www.youtube.com") {
+      options = { ...options, maxHeaderSize: YOUTUBE_MAX_RESPONSE_HEADER_SIZE };
+    }
+    return originalRequest.call(this, options, ...args);
+  };
+}
+
+installYouTubeHeaderLimit(https);
+
+const ytSearch = require("yt-search");
 const ytdl = new Ytdl();
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
@@ -1464,6 +1480,7 @@ module.exports = {
   extractSpotifyEmbedMetadata,
   getSpotifyEmbedMetadata,
   getSpotifyYouTubeMatch,
+  installYouTubeHeaderLimit,
   resolveSpotify,
   resolveYouTubePlaylist,
   extractYouTubePlaylistId,
