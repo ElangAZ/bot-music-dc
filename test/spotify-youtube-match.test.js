@@ -6,6 +6,7 @@ process.env.DISCORD_TOKEN ||= "test-discord-token";
 const {
   extractSpotifyEmbedCollectionTracks,
   extractSpotifyEmbedMetadata,
+  findSpotifyYouTubeMatch,
   getSpotifyYouTubeMatch
 } = require("../src/audio-source");
 
@@ -154,4 +155,31 @@ test("handles accented titles and omits duration scoring when metadata is missin
     }),
     matchingResult
   );
+});
+
+test("retries Spotify searches with normalized artist separators when the first query has no match", async () => {
+  const track = {
+    title: "Rizky Febian, Ziva Magnolya - Terlukis Indah",
+    trackName: "Terlukis Indah",
+    artist: "Rizky Febian,\u00a0Ziva Magnolya",
+    query: "Rizky Febian,\u00a0Ziva Magnolya Terlukis Indah official audio",
+    duration: 227
+  };
+  const queries = [];
+  const match = await findSpotifyYouTubeMatch(track, async (query) => {
+    queries.push(query);
+    if (queries.length === 1) return { videos: [] };
+    return {
+      videos: [{
+        title: "Rizky Febian & Ziva Magnolya - Terlukis Indah (Official Music Video)",
+        author: { name: "Rizky Febian" },
+        seconds: 228,
+        url: "https://youtube.com/watch?v=matching"
+      }]
+    };
+  });
+
+  assert.equal(queries.length, 2);
+  assert.equal(queries[1], "Rizky Febian Ziva Magnolya Terlukis Indah official audio");
+  assert.equal(match.url, "https://youtube.com/watch?v=matching");
 });

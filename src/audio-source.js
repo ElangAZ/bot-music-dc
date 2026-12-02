@@ -521,6 +521,38 @@ function getSpotifyYouTubeMatch(videos, track) {
   return best && best.score >= 0.58 ? best.video : null;
 }
 
+function getSpotifyYouTubeSearchQueries(track) {
+  const clean = (value) => String(value || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/[,&]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const artist = clean(track.artist);
+  const trackName = clean(track.trackName || (
+    track.artist && track.title.startsWith(`${track.artist} - `)
+      ? track.title.slice(track.artist.length + 3)
+      : track.title
+  ));
+  const queries = [
+    track.query,
+    `${artist} ${trackName} official audio`,
+    `${trackName} ${artist}`
+  ]
+    .map((query) => String(query || "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+  return [...new Map(queries.map((query) => [query.toLowerCase(), query])).values()];
+}
+
+async function findSpotifyYouTubeMatch(track, search = ytSearch) {
+  for (const query of getSpotifyYouTubeSearchQueries(track)) {
+    const results = await search(query);
+    const match = getSpotifyYouTubeMatch(results?.videos, track);
+    if (match) return match;
+  }
+  return null;
+}
+
 async function getSpotifyAccessToken() {
   if (spotifyAccessToken && Date.now() < spotifyTokenExpiresAt) {
     return spotifyAccessToken;
@@ -1390,15 +1422,15 @@ async function getAutoplayRecommendation(lastTrack, playedUrls = new Set(), {
  */
 async function openAudioStream(track, allowedHosts = []) {
   if ((track.source === "spotify" || track.source === "deezer" || track.source === "deezer_search") && track.query) {
-    const searchResults = await ytSearch(track.query);
-    if (!searchResults || !searchResults.videos || searchResults.videos.length === 0) {
-      throw new Error(`Tidak dapat menemukan stream audio untuk "${track.title}".`);
+    let ytVideo;
+    if (track.source === "spotify") {
+      ytVideo = await findSpotifyYouTubeMatch(track);
+    } else {
+      const searchResults = await ytSearch(track.query);
+      ytVideo = searchResults?.videos?.[0] || null;
     }
-    const ytVideo = track.source === "spotify"
-      ? getSpotifyYouTubeMatch(searchResults.videos, track)
-      : searchResults.videos[0];
     if (!ytVideo) {
-      throw new Error(`Tidak menemukan hasil YouTube yang cocok dengan lagu Spotify "${track.title}".`);
+      throw new Error(`Tidak dapat menemukan stream audio yang cocok untuk "${track.title}".`);
     }
     track.actualYtUrl = ytVideo.url;
     if (!track.thumbnail) track.thumbnail = ytVideo.thumbnail || ytVideo.image;
@@ -1480,6 +1512,8 @@ module.exports = {
   extractSpotifyEmbedMetadata,
   getSpotifyEmbedMetadata,
   getSpotifyYouTubeMatch,
+  getSpotifyYouTubeSearchQueries,
+  findSpotifyYouTubeMatch,
   installYouTubeHeaderLimit,
   resolveSpotify,
   resolveYouTubePlaylist,
