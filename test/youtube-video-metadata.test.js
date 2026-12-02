@@ -7,7 +7,30 @@ const originalFetch = global.fetch;
 process.env.DISCORD_TOKEN ||= "test-discord-token";
 process.env.YOUTUBE_API_KEY = "test-youtube-api-key";
 
-const { resolveTracks, resolveYouTubePlaylist } = require("../src/audio-source");
+const {
+  extractYouTubePlaylistId,
+  resolveTracks,
+  resolveYouTubePlaylist
+} = require("../src/audio-source");
+
+test("extracts playlist IDs from YouTube Music and YouTube playlist URL formats", () => {
+  assert.equal(
+    extractYouTubePlaylistId("https://music.youtube.com/playlist?list=PLHTYw29YMtzY&si=test"),
+    "PLHTYw29YMtzY"
+  );
+  assert.equal(
+    extractYouTubePlaylistId("https://music.youtube.com/watch?v=abcdefghijk&list=RDCLAK5uy_test"),
+    "RDCLAK5uy_test"
+  );
+  assert.equal(
+    extractYouTubePlaylistId("https://www.youtube.com/playlist?list=PLabcdefghijk"),
+    "PLabcdefghijk"
+  );
+  assert.equal(
+    extractYouTubePlaylistId("https://youtube.com.example.org/playlist?list=PLabcdefghijk"),
+    null
+  );
+});
 
 test("resolves YouTube URL metadata through the Data API", async () => {
   const videoId = "abcdefghijk";

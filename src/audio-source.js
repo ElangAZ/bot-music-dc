@@ -582,8 +582,22 @@ async function getSpotifyAccessToken() {
  * Fallback: scrape HTML (untuk playlist yang video-nya di-render awal).
  */
 function extractYouTubePlaylistId(url) {
-  const m = url.match(/list=([A-Za-z0-9_-]+)/i);
-  return m ? m[1] : null;
+  try {
+    const parsedUrl = new URL(url);
+    const hostname = parsedUrl.hostname.toLowerCase();
+    if (
+      hostname !== "youtube.com" &&
+      !hostname.endsWith(".youtube.com") &&
+      hostname !== "youtu.be"
+    ) {
+      return null;
+    }
+
+    const playlistId = parsedUrl.searchParams.get("list");
+    return playlistId && /^[A-Za-z0-9_-]{10,}$/.test(playlistId) ? playlistId : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1188,8 +1202,8 @@ async function searchTracks(query, requester = null) {
 async function resolveTracks(query, allowedHosts = [], requester = null) {
   const trimmed = query.trim();
 
-  // 0. Cek YouTube playlist URL (list=xxx) - prioritaskan sebelum single video
-  if (/youtube\.com\/playlist|youtu\.be\/playlist|\blist=([A-Za-z0-9_-]{10,})/i.test(trimmed)) {
+  // Playlist diprioritaskan agar link video yang menyertakan list= memasukkan antrean playlist.
+  if (extractYouTubePlaylistId(trimmed)) {
     const ytPl = await resolveYouTubePlaylist(trimmed, requester);
     if (ytPl && ytPl.length > 0) return ytPl;
   }
