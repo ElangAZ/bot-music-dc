@@ -1,4 +1,5 @@
 const https = require("node:https");
+const { Agent } = require("undici");
 const { Ytdl } = require("@distube/ytdl-core");
 const { Readable } = require("node:stream");
 const { validateAudioUrl, readConfig } = require("./config");
@@ -6,6 +7,13 @@ const { validateAudioUrl, readConfig } = require("./config");
 const config = readConfig(process.env);
 
 const YOUTUBE_MAX_RESPONSE_HEADER_SIZE = 64 * 1024;
+const youtubeFetchDispatcher = new Agent({
+  maxHeaderSize: YOUTUBE_MAX_RESPONSE_HEADER_SIZE
+});
+
+function fetchYouTubePage(url, options = {}) {
+  return fetch(url, { ...options, dispatcher: youtubeFetchDispatcher });
+}
 
 function installYouTubeHeaderLimit(httpsModule) {
   const originalRequest = httpsModule.request;
@@ -673,7 +681,7 @@ async function resolveYouTubeMix(playlistId, requester, maxTracks = 100) {
   const videoId = playlistId.slice(2);
   const pageUrl = `https://www.youtube.com/watch?v=${videoId}&list=${playlistId}&hl=en&gl=ID`;
   try {
-    const res = await fetch(pageUrl, {
+    const res = await fetchYouTubePage(pageUrl, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
         "Accept-Language": "en-US,en;q=0.9",
@@ -724,7 +732,7 @@ async function resolveYouTubeMix(playlistId, requester, maxTracks = 100) {
     // Ambil halaman lanjutan (jika ada) sampai maxTracks terpenuhi
     for (let page = 0; page < 5 && token && seen.size < maxTracks; page += 1) {
       try {
-        const contRes = await fetch(`https://www.youtube.com/youtubei/v1/browse?key=${encodeURIComponent(key)}&prettyPrint=false`, {
+        const contRes = await fetchYouTubePage(`https://www.youtube.com/youtubei/v1/browse?key=${encodeURIComponent(key)}&prettyPrint=false`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -867,7 +875,7 @@ async function resolveYouTubePlaylist(url, requester, maxTracks = 100) {
 
   // 2. Fallback: scrape HTML (bagian kecil video yang di-render)
   try {
-    const res = await fetch(
+    const res = await fetchYouTubePage(
       `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}&hl=en`,
       { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en-US,en", Cookie: "CONSENT=YES+; SOCS=CAI" }, signal: AbortSignal.timeout(10000) }
     );
@@ -1206,6 +1214,7 @@ async function resolveTracks(query, allowedHosts = [], requester = null) {
   if (extractYouTubePlaylistId(trimmed)) {
     const ytPl = await resolveYouTubePlaylist(trimmed, requester);
     if (ytPl && ytPl.length > 0) return ytPl;
+    throw new Error("Tidak dapat memuat playlist YouTube. Pastikan playlist bisa diakses publik.");
   }
 
   // 1. Cek YouTube URL (watch, youtu.be, shorts)
@@ -1529,6 +1538,7 @@ module.exports = {
   getSpotifyYouTubeSearchQueries,
   findSpotifyYouTubeMatch,
   installYouTubeHeaderLimit,
+  fetchYouTubePage,
   resolveSpotify,
   resolveYouTubePlaylist,
   extractYouTubePlaylistId,

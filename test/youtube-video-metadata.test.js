@@ -156,6 +156,29 @@ test("resolves YouTube Music playlist links through the normal play resolver", a
   }
 });
 
+test("does not treat an inaccessible playlist page as a direct audio URL", async () => {
+  const playlistId = "PLHTYw29YMtzY";
+  global.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.hostname === "www.googleapis.com") {
+      return { ok: false, status: 403, text: async () => "API unavailable" };
+    }
+    if (url.hostname === "www.youtube.com" && url.pathname === "/playlist") {
+      throw new TypeError("fetch failed");
+    }
+    throw new Error(`Unexpected request: ${url.href}`);
+  };
+
+  try {
+    await assert.rejects(
+      resolveTracks(`https://music.youtube.com/playlist?list=${playlistId}`),
+      /Tidak dapat memuat playlist YouTube/
+    );
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test("resolves playlist video metadata through the Data API", async () => {
   const playlistId = "PLabcdefghijk";
   const videoId = "abcdefghijk";
