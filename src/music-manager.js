@@ -10,7 +10,7 @@ const { spawn, execSync } = require("node:child_process");
 const fs = require("node:fs");
 const { PassThrough, Transform } = require("node:stream");
 const staticFfmpeg = require("ffmpeg-static");
-const { openAudioStream, preResolveTrack, getAutoplayRecommendation } = require("./audio-source");
+const { openAudioStream, getAutoplayRecommendation } = require("./audio-source");
 
 // Cari binary ffmpeg yang valid (baik dari ffmpeg-static maupun dari sistem OS hosting)
 function getFfmpegBinary() {
@@ -44,7 +44,6 @@ const OPUS_SET_COMPLEXITY_REQUEST = 4010;
 const OPUS_COMPLEXITY = 3;
 // Five seconds of 48 kHz, stereo, 16-bit PCM to absorb network/CPU jitter.
 const PCM_BUFFER_HIGH_WATER_MARK = 48_000 * 4 * 5;
-const BACKGROUND_PREFETCH_DELAY_MS = 5_000;
 
 class FastPcmVolumeTransform extends Transform {
   constructor(volume = 1) {
@@ -351,23 +350,6 @@ function createMusicManager({
       queue.player.play(resource);
 
       events.emit("trackStart", { guildId, queue, track });
-
-      // Tunda background pre-resolve/autoplay agar tidak menumpuk dengan CPU spike awal pemutaran
-      setTimeout(() => {
-        if (generation !== queue.generation || queue.current !== track) return;
-        if (queue.tracks.length > 0 && !queue.tracks[0].actualYtUrl) {
-          preResolveTrack(queue.tracks[0]).catch(() => {});
-        }
-        if (queue.autoplay && queue.tracks.length === 0 && !queue.preloadedAutoplay) {
-          recommendAutoplay(track, queue.playedUrls)
-            .then((pre) => {
-              if (pre && generation === queue.generation) {
-                queue.preloadedAutoplay = pre;
-              }
-            })
-            .catch(() => {});
-        }
-      }, BACKGROUND_PREFETCH_DELAY_MS).unref();
     } catch (error) {
       if (generation !== queue.generation) return;
       logger.error(`[${guildId}] Tidak dapat memutar "${track.title}":`, error);
