@@ -4,12 +4,15 @@ const assert = require("node:assert/strict");
 
 process.env.DISCORD_TOKEN ||= "test-discord-token";
 const {
+  YTDL_STREAM_HIGH_WATER_MARK,
   extractSpotifyEmbedCollectionTracks,
   extractSpotifyEmbedMetadata,
   findSpotifyYouTubeMatch,
   getSpotifyYouTubeMatch,
   isSpotifyInput,
   parseSpotifyTarget,
+  preResolveTrack,
+  resolveMatchedYouTubeTrack,
   resolveSpotify
 } = require("../src/audio-source");
 
@@ -336,4 +339,38 @@ test("continues searching alternate queries when a Spotify YouTube search attemp
 
   assert.equal(calls, 2);
   assert.equal(match?.url, "https://youtube.com/watch?v=ok");
+});
+
+test("caches matched YouTube URLs across pre-resolve and repeated track playback", async () => {
+  assert.equal(YTDL_STREAM_HIGH_WATER_MARK, 1 << 19);
+
+  let lookUps = 0;
+  const fakeFinder = async () => {
+    lookUps += 1;
+    return {
+      url: "https://youtube.com/watch?v=cached123",
+      thumbnail: "https://i.ytimg.com/vi/cached123/hqdefault.jpg",
+      seconds: 205,
+      timestamp: "03:25"
+    };
+  };
+
+  const track1 = {
+    title: "Cache Artist - Cache Song",
+    source: "spotify",
+    url: "https://open.spotify.com/track/cachetest1",
+    query: "Cache Artist Cache Song official audio",
+    duration: 0
+  };
+  const track2 = { ...track1 };
+
+  const url1 = await preResolveTrack(track1, { findSpotify: fakeFinder });
+  const url2 = await resolveMatchedYouTubeTrack(track2, { findSpotify: fakeFinder });
+  const url1Again = await resolveMatchedYouTubeTrack(track1, { findSpotify: fakeFinder });
+
+  assert.equal(lookUps, 1);
+  assert.equal(url1, "https://youtube.com/watch?v=cached123");
+  assert.equal(url2, "https://youtube.com/watch?v=cached123");
+  assert.equal(url1Again, "https://youtube.com/watch?v=cached123");
+  assert.equal(track2.durationFormatted, "03:25");
 });

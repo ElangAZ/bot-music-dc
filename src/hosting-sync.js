@@ -78,11 +78,12 @@ function startHostingSyncWatcher(root, entry) {
     if (syncInProgress) return;
     syncInProgress = true;
     try {
-      await runGitAsync(root, ["fetch", "origin", "main"]);
       const localCommit = await runGitAsync(root, ["rev-parse", "HEAD"]);
-      const remoteCommit = await runGitAsync(root, ["rev-parse", "origin/main"]);
-      if (localCommit === remoteCommit) return;
+      const remoteLine = await runGitAsync(root, ["ls-remote", "origin", "refs/heads/main"]);
+      const remoteCommit = remoteLine.split(/\s+/)[0] || "";
+      if (!remoteCommit || localCommit === remoteCommit) return;
 
+      await runGitAsync(root, ["fetch", "origin", "main"]);
       await runGitAsync(root, ["checkout", "-B", "main", "origin/main"]);
       await runGitAsync(root, ["reset", "--hard", "origin/main"]);
       console.log(`[hosting-sync] Commit baru tersedia (${remoteCommit.slice(0, 7)}), restart bot...`);

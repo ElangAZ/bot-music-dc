@@ -14,6 +14,7 @@ const {
   Events,
   GatewayIntentBits,
   MessageFlags,
+  Options,
   PermissionFlagsBits
 } = require("discord.js");
 const {
@@ -43,7 +44,30 @@ const client = new Client({
     GatewayIntentBits.GuildVoiceStates,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent
-  ]
+  ],
+  makeCache: Options.cacheWithLimits({
+    ...Options.DefaultMakeCacheSettings,
+    MessageManager: 25,
+    ThreadManager: 0,
+    ThreadMemberManager: 0,
+    PresenceManager: 0,
+    ReactionManager: 0,
+    ReactionUserManager: 0,
+    StageInstanceManager: 0,
+    GuildScheduledEventManager: 0,
+    GuildStickerManager: 0,
+    GuildEmojiManager: 0,
+    AutoModerationRuleManager: 0,
+    GuildBanManager: 0,
+    GuildInviteManager: 0
+  }),
+  sweepers: {
+    ...Options.DefaultSweeperSettings,
+    messages: {
+      interval: 300,
+      lifetime: 600
+    }
+  }
 });
 
 // Cache untuk pencarian lagu /search (query -> list of tracks)
@@ -376,6 +400,10 @@ async function connectToVoice(guild, channel, inviterMember = null) {
       selfDeaf: true
     });
 
+    connection.on("error", (error) => {
+      logger.error(`[${guild.id}] Voice connection error:`, error);
+    });
+
     // Tangani disconnect otomatis (jika bot di-kick atau channel dihapus)
     connection.on(VoiceConnectionStatus.Disconnected, async () => {
       try {
@@ -572,10 +600,14 @@ async function handleButton(interaction) {
 async function handleSelectMenu(interaction) {
   if (interaction.customId !== "ada_select_search") return;
   const searchId = interaction.values[0];
-  const track = searchCache.get(searchId);
+  const entry = searchCache.get(searchId);
 
-  if (!track) {
+  if (!entry) {
     return interaction.reply({ content: "Pilihan sudah kadaluarsa. Silakan cari kembali.", flags: MessageFlags.Ephemeral });
+  }
+  const { track, triggerMessage, groupKeys } = entry;
+  for (const key of groupKeys || [searchId]) {
+    searchCache.delete(key);
   }
 
   const voiceChannel = interaction.member?.voice?.channel;
@@ -592,12 +624,12 @@ async function handleSelectMenu(interaction) {
   }
 
   // Hapus pesan pemicu (chat pengguna seperti 'm judul')
-  if (track.userTriggerMessage) {
+  if (triggerMessage) {
     try {
-      if (track.userTriggerMessage.deletable) {
-        await track.userTriggerMessage.delete();
+      if (triggerMessage.deletable) {
+        await triggerMessage.delete();
       } else {
-        await track.userTriggerMessage.delete().catch(() => {});
+        await triggerMessage.delete().catch(() => {});
       }
     } catch {
       // Abaikan jika bot tidak memiliki izin Manage Messages di channel tersebut
@@ -712,11 +744,14 @@ async function executeSearch(query, member, sendReply, userTriggerMessage = null
       .setCustomId("ada_select_search")
       .setPlaceholder("Pilih lagu yang ingin diputar...");
 
-    results.slice(0, 10).forEach((t, index) => {
-      const uniqueId = `track_${Date.now()}_${index}`;
-      t.userTriggerMessage = userTriggerMessage;
-      searchCache.set(uniqueId, t);
-      setTimeout(() => searchCache.delete(uniqueId), 300000);
+    const batchId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const slice = results.slice(0, 10);
+    const groupKeys = slice.map((_, index) => `track_${batchId}_${index}`);
+
+    slice.forEach((t, index) => {
+      const uniqueId = groupKeys[index];
+      searchCache.set(uniqueId, { track: t, triggerMessage: userTriggerMessage, groupKeys });
+      setTimeout(() => searchCache.delete(uniqueId), 300_000).unref();
 
       selectMenu.addOptions({
         label: `${index + 1}. ${t.title.slice(0, 95)}`,

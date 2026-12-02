@@ -10,7 +10,7 @@ const { spawn, execSync } = require("node:child_process");
 const fs = require("node:fs");
 const { PassThrough } = require("node:stream");
 const staticFfmpeg = require("ffmpeg-static");
-const { openAudioStream, getAutoplayRecommendation } = require("./audio-source");
+const { openAudioStream, preResolveTrack, getAutoplayRecommendation } = require("./audio-source");
 
 // Cari binary ffmpeg yang valid (baik dari ffmpeg-static maupun dari sistem OS hosting)
 function getFfmpegBinary() {
@@ -38,6 +38,7 @@ function getFfmpegBinary() {
 
 const ffmpegExecutable = getFfmpegBinary();
 const MAX_QUEUE_SIZE = 100;
+const MAX_PLAYED_URLS = 500;
 const OPUS_BITRATE = 64_000;
 const OPUS_SET_COMPLEXITY_REQUEST = 4010;
 const OPUS_COMPLEXITY = 6;
@@ -98,6 +99,7 @@ function createMusicManager({
       lastTrack: null,
       preloadedAutoplay: null,
       currentResource: null,
+      audioStream: null,
       process: null,
       pcmBuffer: null,
       generation: 0,
@@ -138,7 +140,27 @@ function createMusicManager({
     return queue;
   }
 
+  function rememberPlayedTrack(queue, track) {
+    const addKey = (key) => {
+      if (!key) return;
+      if (queue.playedUrls.has(key)) queue.playedUrls.delete(key);
+      queue.playedUrls.add(key);
+      while (queue.playedUrls.size > MAX_PLAYED_URLS) {
+        const oldest = queue.playedUrls.values().next().value;
+        queue.playedUrls.delete(oldest);
+      }
+    };
+    addKey(track.url);
+    addKey(track.title?.toLowerCase());
+  }
+
   function stopProcess(queue) {
+    try {
+      queue.audioStream?.destroy();
+    } catch {
+      // ignore
+    }
+    queue.audioStream = null;
     queue.pcmBuffer?.destroy();
     queue.pcmBuffer = null;
     if (!queue.process) return;
@@ -155,8 +177,7 @@ function createMusicManager({
   async function advanceAfterTrack(guildId, queue, previous, skipped) {
     if (previous) {
       queue.lastTrack = previous;
-      if (previous.url) queue.playedUrls.add(previous.url);
-      if (previous.title) queue.playedUrls.add(previous.title.toLowerCase());
+      rememberPlayedTrack(queue, previous);
 
       if (!skipped && queue.loopMode === "track") {
         queue.tracks.unshift(previous);
@@ -201,8 +222,11 @@ function createMusicManager({
         "-hide_banner",
         "-loglevel", "error",
         "-threads", "1",
+        ...(audio.inputUrl ? ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] : []),
         "-i", audio.inputUrl || "pipe:0",
         "-vn",
+        "-sn",
+        "-dn",
         "-f", "s16le",
         "-ar", "48000",
         "-ac", "2",
@@ -214,6 +238,7 @@ function createMusicManager({
         stdio: [audio.inputUrl ? "ignore" : "pipe", "pipe", "pipe"]
       });
       queue.process = process;
+      queue.audioStream = audio.stream || null;
       const pcmBuffer = new PassThrough({ highWaterMark: PCM_BUFFER_HIGH_WATER_MARK });
       queue.pcmBuffer = pcmBuffer;
       process.stdout.pipe(pcmBuffer);
@@ -261,6 +286,11 @@ function createMusicManager({
       queue.player.play(resource);
 
       events.emit("trackStart", { guildId, queue, track });
+
+      // Pre-resolve metadata YouTube lagu berikutnya di antrean agar jeda antar lagu minimal
+      if (queue.tracks.length > 0 && !queue.tracks[0].actualYtUrl) {
+        preResolveTrack(queue.tracks[0]).catch(() => {});
+      }
 
       // Pre-fetch lagu Autoplay berikutnya di latar belakang (Background) agar transisi 0 delay
       if (queue.autoplay && queue.tracks.length === 0) {

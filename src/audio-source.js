@@ -1599,31 +1599,108 @@ async function getAutoplayRecommendation(lastTrack, playedUrls = new Set(), {
   return null;
 }
 
+const MAX_YT_MATCH_CACHE = 200;
+const YT_MATCH_CACHE_TTL_MS = 60 * 60 * 1000;
+const YTDL_STREAM_HIGH_WATER_MARK = 1 << 19; // 512 KiB buffer (~32s audio at 128kbps)
+const ytMatchCache = new Map();
+
+function getCachedYouTubeMatch(cacheKey) {
+  const cached = ytMatchCache.get(cacheKey);
+  if (!cached) return null;
+  if (Date.now() > cached.expiresAt) {
+    ytMatchCache.delete(cacheKey);
+    return null;
+  }
+  // Refresh LRU insertion order
+  ytMatchCache.delete(cacheKey);
+  ytMatchCache.set(cacheKey, cached);
+  return cached.video;
+}
+
+function setCachedYouTubeMatch(cacheKey, video) {
+  if (!cacheKey || !video?.url) return;
+  if (ytMatchCache.has(cacheKey)) ytMatchCache.delete(cacheKey);
+  while (ytMatchCache.size >= MAX_YT_MATCH_CACHE) {
+    const oldestKey = ytMatchCache.keys().next().value;
+    ytMatchCache.delete(oldestKey);
+  }
+  ytMatchCache.set(cacheKey, {
+    video: {
+      url: video.url,
+      thumbnail: video.thumbnail || video.image || null,
+      seconds: video.seconds || 0,
+      timestamp: video.timestamp || formatDuration(video.seconds || 0)
+    },
+    expiresAt: Date.now() + YT_MATCH_CACHE_TTL_MS
+  });
+}
+
+function applyMatchedYouTubeMetadata(track, ytVideo) {
+  track.actualYtUrl = ytVideo.url;
+  if (!track.thumbnail) track.thumbnail = ytVideo.thumbnail || ytVideo.image || null;
+  if (!track.duration || track.duration === 0) {
+    track.duration = ytVideo.seconds || 0;
+    track.durationFormatted = ytVideo.timestamp || formatDuration(ytVideo.seconds);
+  }
+}
+
+async function resolveMatchedYouTubeTrack(track, {
+  findSpotify = findSpotifyYouTubeMatch,
+  searchYt = ytSearch
+} = {}) {
+  if (!track || !["spotify", "deezer", "deezer_search"].includes(track.source) || !track.query) {
+    return null;
+  }
+  if (track.actualYtUrl) return track.actualYtUrl;
+
+  const cacheKey = `${track.source}:${track.url || track.query}`;
+  const cached = getCachedYouTubeMatch(cacheKey);
+  if (cached) {
+    applyMatchedYouTubeMetadata(track, cached);
+    return track.actualYtUrl;
+  }
+
+  let ytVideo;
+  if (track.source === "spotify") {
+    ytVideo = await findSpotify(track);
+  } else {
+    const searchResults = await searchYt(track.query);
+    ytVideo = searchResults?.videos?.[0] || null;
+  }
+  if (!ytVideo) {
+    throw new Error(`Tidak dapat menemukan stream audio yang cocok untuk "${track.title}".`);
+  }
+
+  applyMatchedYouTubeMetadata(track, ytVideo);
+  setCachedYouTubeMatch(cacheKey, ytVideo);
+  return track.actualYtUrl;
+}
+
+async function preResolveTrack(track, deps) {
+  if (!track || track.actualYtUrl) return track?.actualYtUrl || null;
+  if (!["spotify", "deezer", "deezer_search"].includes(track.source) || !track.query) {
+    return null;
+  }
+  if (!track._preResolvePromise) {
+    track._preResolvePromise = resolveMatchedYouTubeTrack(track, deps).finally(() => {
+      delete track._preResolvePromise;
+    });
+  }
+  return track._preResolvePromise;
+}
+
 /**
  * Membuka readable audio stream
  */
 async function openAudioStream(track, allowedHosts = []) {
   if ((track.source === "spotify" || track.source === "deezer" || track.source === "deezer_search") && track.query) {
-    let ytVideo;
-    if (track.source === "spotify") {
-      ytVideo = await findSpotifyYouTubeMatch(track);
-    } else {
-      const searchResults = await ytSearch(track.query);
-      ytVideo = searchResults?.videos?.[0] || null;
-    }
-    if (!ytVideo) {
-      throw new Error(`Tidak dapat menemukan stream audio yang cocok untuk "${track.title}".`);
-    }
-    track.actualYtUrl = ytVideo.url;
-    if (!track.thumbnail) track.thumbnail = ytVideo.thumbnail || ytVideo.image;
-    if (!track.duration || track.duration === 0) {
-      track.duration = ytVideo.seconds || 0;
-      track.durationFormatted = ytVideo.timestamp || formatDuration(ytVideo.seconds);
-    }
-    const stream = await ytdl.download(ytVideo.url, {
+    const targetUrl = track._preResolvePromise
+      ? await track._preResolvePromise
+      : await resolveMatchedYouTubeTrack(track);
+    const stream = await ytdl.download(targetUrl, {
       filter: { hasAudio: true, hasVideo: false },
       quality: "highestaudio",
-      highWaterMark: 1 << 23
+      highWaterMark: YTDL_STREAM_HIGH_WATER_MARK
     });
     return { stream, type: "arbitrary" };
   }
@@ -1633,7 +1710,7 @@ async function openAudioStream(track, allowedHosts = []) {
     const stream = await ytdl.download(track.url, {
       filter: { hasAudio: true, hasVideo: false },
       quality: "highestaudio",
-      highWaterMark: 1 << 23
+      highWaterMark: YTDL_STREAM_HIGH_WATER_MARK
     });
     return { stream, type: "arbitrary" };
   }
@@ -1683,6 +1760,9 @@ async function openAudioStream(track, allowedHosts = []) {
 
 module.exports = {
   openAudioStream,
+  preResolveTrack,
+  resolveMatchedYouTubeTrack,
+  YTDL_STREAM_HIGH_WATER_MARK,
   resolveTracks,
   formatDuration,
   getAutoplayRecommendation,
